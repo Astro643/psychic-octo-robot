@@ -53,10 +53,9 @@ export function AboutPage() {
 
         <h2>What’s next</h2>
         <p>
-          Controller is in a closed beta. Before I add anything new, I want to make it safer and more predictable, and to
-          keep the site and its policies in step with what it actually does.
+          Controller is live. The focus now is reliability — making the agent safer and more predictable — and growing
+          the catalogue of actions it can take.
         </p>
-        <p>After that, the goal is to grow the catalogue of actions it can take.</p>
       </div>
     </Layout>
   )

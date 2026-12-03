@@ -16,12 +16,12 @@ export function TermsPage() {
       </div>
 
       <div class="prose">
-        <p class="updated">Last updated: November 26, 2026</p>
+        <p class="updated">Last updated: December 3, 2026</p>
 
         <h2>Agreement</h2>
         <p>
           By creating an account, adding the Controller bot to a server or using its website (the "Service"), you agree
-          to these terms. If you do not agree, please do not use the Service. The Service is currently in a closed beta.
+          to these terms. If you do not agree, please do not use the Service.
         </p>
 
         <h2>Who may use it</h2>
@@ -79,8 +79,8 @@ export function TermsPage() {
         <h2>Availability</h2>
         <p>
           The Service is provided "as is" and "as available". It may be interrupted, changed or discontinued, and it
-          depends on third-party services such as Discord, Google and our hosting and sandbox providers that we do not
-          control.
+          depends on third-party services such as Discord, our hosting and database providers, our sandbox provider and
+          our email provider that we do not control.
         </p>
 
         <h2>Suspension</h2>

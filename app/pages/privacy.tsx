@@ -16,7 +16,7 @@ export function PrivacyPage() {
       </div>
 
       <div class="prose">
-        <p class="updated">Last updated: November 26, 2026</p>
+        <p class="updated">Last updated: December 3, 2026</p>
 
         <h2>Who this covers</h2>
         <p>

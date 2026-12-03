@@ -85,7 +85,7 @@ export function DocsPage() {
             nobody answers within 24 hours, the step is rejected and the run carries on.
           </li>
           <li>
-            <b>Completed.</b> The run finished. The result note shows each step and the agent's final answer.
+            <b>Completed.</b> The run finished. The result note shows the agent's answer and a short list of what it did.
           </li>
           <li>
             <b>Failed.</b> Something went wrong; the note says what. Nothing is retried on its own — run it again.
@@ -105,8 +105,8 @@ export function DocsPage() {
         <h2 id="how-it-runs">How a request runs</h2>
         <p>
           When you press Run, Controller starts a durable run. The agent works one step at a time, reads each result,
-          and chooses the next step, up to 12 steps per run. Every step and its output is recorded so you can see
-          exactly what happened. Progress is saved as it goes, so a run picks up where it left off if the server
+          and chooses the next step, up to 12 steps per run. Every step is recorded so you can review exactly what
+          happened. Progress is saved as it goes, so a run picks up where it left off if the server
           restarts.
         </p>
         <p>

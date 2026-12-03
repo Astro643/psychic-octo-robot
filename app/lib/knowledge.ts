@@ -10,7 +10,7 @@ const FACTS = [
   "Request statuses and their exact meanings:",
   "- Processing: the agent is working on the request right now.",
   "- Approval required: the run is paused until the user approves or rejects a risky step.",
-  "- Completed: the run finished. The result note shows each step and the agent's final answer.",
+  "- Completed: the run finished. The result note shows the agent's final answer and a short list of what it did.",
   "- Failed: something went wrong; the note says what. Nothing is retried automatically — run it again.",
   "- Cancelled: the user stopped it. Steps that already ran are not undone.",
   "- No response: the Console stopped tracking a request that stayed unfinished for over a day.",
@@ -18,7 +18,8 @@ const FACTS = [
   "Data retention: finished requests (prompt, steps, outputs and results) are deleted automatically after 30 days. The browser keeps the last 50 requests and the last 40 Console chat messages in local storage on the user's own device. Console chat messages are not stored on the server.",
   "System status: GET /api/public/status shows the current system status.",
   "HTTP API (all JSON; session cookie or the operator's bearer key): POST /api/controller/agent/preview {prompt}; POST /api/controller/agent/execute {agent_plan}; GET /api/controller/agent/status/:id; POST /api/controller/agent/cancel/:id; POST /api/controller/agent/approve/:id {approval_token, approved}; GET /api/public/status; POST /api/controller/chat {message, history} (Console chat; may return a task to plan).",
-  "Context: Controller is in a closed beta. It is not affiliated with Discord Inc.",
+  "AI models: all models are self-hosted on infrastructure we operate — no third-party AI provider (Google, OpenAI, Anthropic or similar) receives user data. Common Discord actions are planned by deterministic code (a fast lane) before any model is called.",
+  "Context: Controller is live. It is not affiliated with Discord Inc.",
 ].join("\n");
 
 export function knowledgeFacts() {
