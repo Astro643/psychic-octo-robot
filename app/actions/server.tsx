@@ -128,14 +128,22 @@ interface ResultShape {
 
 function formatResult(result: unknown): string {
   const r = (result ?? {}) as ResultShape
+  const steps = Array.isArray(r.steps) ? r.steps : []
+  const answer = r.answer?.trim()
+  // The model's closing answer is the human-readable summary; raw tool output
+  // stays in the run record, not in the chat note.
   const lines: string[] = []
-  for (const step of Array.isArray(r.steps) ? r.steps : []) {
-    const label = step.label ?? "step"
-    const detail = step.output ?? step.detail ?? ""
-    lines.push(`${step.ok ? "✓" : "✗"} ${label}${detail ? ` — ${clip(detail)}` : ""}`)
+  if (answer && answer !== "Agent run finished.") lines.push(answer)
+  if (steps.length) {
+    if (lines.length) lines.push("")
+    lines.push("Steps:")
+    for (const step of steps) {
+      const label = (step.label ?? "step").trim()
+      const detail = step.ok === false ? (step.output ?? step.detail ?? "") : ""
+      lines.push(`${step.ok ? "✓" : "✗"} ${label}${detail ? ` — ${clip(detail, 120)}` : ""}`)
+    }
   }
-  if (r.answer) lines.push(r.answer)
-  if (r.summary && !lines.length) lines.push(r.summary)
+  if (!lines.length) lines.push(r.summary?.trim() || "Done.")
   return lines.join("\n")
 }
 

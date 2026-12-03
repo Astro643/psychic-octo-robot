@@ -71,11 +71,10 @@ export function PrivacyPage() {
         <h2>Who it is shared with</h2>
         <ul>
           <li>
-            <b>Google (Gemini).</b> Your goal, the plan, and everything in a request's working conversation, including
-            tool outputs such as server information, messages the agent read and web page text, are sent to Google's
-            Gemini models so the agent can plan and decide its next step. If a model is unavailable, a backup model
-            receives the same data. Chat messages go to a lighter chat model. Google handles that data under
-            its own terms and privacy policy.
+            <b>Self-hosted AI models.</b> Your goal, the plan, and everything in a request's working conversation,
+            including tool outputs such as server information, messages the agent read and web page text, are processed
+            by AI models that run on infrastructure we operate. No third-party AI provider (Google, OpenAI, Anthropic or
+            similar) receives this data.
           </li>
           <li>
             <b>Discord.</b> The agent carries out actions on the server you linked through Discord's API. We store the server's ID and name with your account until you disconnect it, and short-lived link codes for up to 10 minutes.

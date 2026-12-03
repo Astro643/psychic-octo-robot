@@ -12,7 +12,7 @@ export const meta: PageMeta = {
 const PARTS = [
   [
     "Your own agent",
-    "Every request gets its own AI agent. It drafts a plan for you to review, then works step by step, reading each result before choosing the next. Backup models take over if the main one fails.",
+    "Every request gets its own AI agent. It drafts a plan for you to review, then works step by step, reading each result before choosing the next. All models are self-hosted — no third-party AI provider sees your data.",
   ],
   [
     "Durable workflows",
@@ -44,7 +44,7 @@ const SAFEGUARDS = [
     "You approve the risky steps.",
     "Deleting channels or roles, kicking or banning members and changing permissions pause until you approve them.",
   ],
-  ["Fails safe.", "If the agent and its backup models are all unavailable, nothing runs."],
+  ["Fails safe.", "If the model endpoint is unavailable, the request fails rather than guessing."],
   ["Cancel any time.", "Stop a request from the Console whenever you like. Steps that already ran are not undone."],
   ["Capped.", "A single request is limited to 12 steps, so one mistake cannot snowball."],
   ["Your server only.", "Link a server with /link. The Discord tools only act on the server you linked."],
