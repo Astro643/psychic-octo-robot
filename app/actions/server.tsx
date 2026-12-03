@@ -136,11 +136,11 @@ function formatResult(result: unknown): string {
   if (answer && answer !== "Agent run finished.") lines.push(answer)
   if (steps.length) {
     if (lines.length) lines.push("")
-    lines.push("Steps:")
+    lines.push("What I did:")
     for (const step of steps) {
       const label = (step.label ?? "step").trim()
       const detail = step.ok === false ? (step.output ?? step.detail ?? "") : ""
-      lines.push(`${step.ok ? "✓" : "✗"} ${label}${detail ? ` — ${clip(detail, 120)}` : ""}`)
+      lines.push(step.ok ? `  • ${label}` : `  • ${label} (failed)${detail ? ` — ${clip(detail, 120)}` : ""}`)
     }
   }
   if (!lines.length) lines.push(r.summary?.trim() || "Done.")
