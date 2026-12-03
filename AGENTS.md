@@ -139,4 +139,6 @@ not query the database because Prisma Postgres bills per query).
 
 ## Future work (noted, not built)
 - Blog + announcements section: new routes (`/blog`, `/blog/:slug`, `/announcements` or `/changelog`) in `app/routes.ts` + pages in `app/pages/`. Decide: public vs Console-only, markdown files vs DB table, RSS/sitemap if public.
-- Replace "closed beta" copy — appears in `app/pages/home.tsx` (rail-pill badge), `app/pages/about.tsx` ("What's next"), `app/pages/terms.tsx`. Awaiting owner's replacement wording.
+- Replace "closed beta" copy — appears in `app/pages/home.tsx` (rail-pill badge), `app/pages/about.tsx` ("What's next"), `app/pages/terms.tsx`.
+  DECIDED: homepage badge "Closed beta" -> "Live" (one word). About/terms wording still open.
+  LATER: once blog/announcements ships, the badge's "Read the docs" link is replaced by a blog/announcements link.
