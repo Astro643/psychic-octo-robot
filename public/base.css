@@ -1,0 +1,48 @@
+@layer base, rmx;
+
+@layer base {
+  :root{
+    --canvas:#F5F5F3; --surface:#FFFFFF; --border:#E2E2DE; --border-soft:#ECECE8; --rule:#D6D6D0;
+    --accent:#141414; --accent-soft:#ECECE8; --accent-ink:#141414;
+    --dark:#0B0B0B; --dark-2:#1C1C1C; --dark-line:#262626; --btn:#141414;
+    --ink:#141414; --ink-2:#3A3A38; --muted:#6B6B66; --faint:#9A9A92; --mono-bg:#EEEEEA;
+    --emerald:#12A150; --amber:#B45309; --rose:#DC2626;
+    --display:"Geist","Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    --sans:"Geist","Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    --mono:"Geist Mono","JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    --lift:0 0 0 1px rgba(0,0,0,.03),0 14px 34px -22px rgba(0,0,0,.22);
+    --grain:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .07 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  html{scroll-behavior:smooth;scroll-padding-top:94px;scrollbar-width:thin;scrollbar-color:#CFCFC9 transparent}
+  body{background:var(--surface);color:var(--ink);font:16px/1.6 var(--sans);-webkit-font-smoothing:antialiased;
+    letter-spacing:-.011em;min-height:100vh;overflow-x:clip}
+  ::selection{background:rgba(20,20,20,.14)}
+  a{color:inherit}
+  :focus-visible{outline:2px solid rgba(20,20,20,.75);outline-offset:2px}
+
+  .sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  .skip{position:absolute;left:16px;top:-60px;z-index:100;background:var(--dark);color:#fff;padding:10px 14px;font:500 13px var(--sans);text-decoration:none}
+  .skip:focus{top:12px}
+
+  .brand{display:inline-flex;align-items:center;gap:10px;font-weight:600;font-size:18px;letter-spacing:-.02em;text-decoration:none}
+  .logo{display:block;flex:none;width:22px;height:22px}
+  code,.mono{font-family:var(--mono);font-size:.84em;background:var(--mono-bg);padding:2px 6px;letter-spacing:0}
+
+  /* Request status badges, shared by the home demo and the Console. Square, mono. */
+  .badge{display:inline-flex;align-items:center;gap:8px;font:500 11.5px/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;padding:7px 10px 7px 9px;white-space:nowrap}
+  .badge i{width:7px;height:7px;border-radius:50%;background:currentColor;display:block}
+  .s-processing{color:#fff;background:var(--btn)}
+  .s-processing i{background:#7DD87F;animation:pulse 1.3s ease-in-out infinite}
+  .s-completed{color:#0F6B3A;background:#E3F6EA}
+  .s-awaiting_approval{color:#8A4B04;background:#FFF1D6}
+  .s-cancelled,.s-unknown{color:var(--muted);background:#EFEFEB}
+  .s-stalled{color:#8A4B04;background:#FFF1D6}
+  .s-failed{color:#B42318;background:#FDE8E6}
+
+  @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}html{scroll-behavior:auto}}
+}
+
+@keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.8)}}
