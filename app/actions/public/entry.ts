@@ -7,7 +7,7 @@ import { defaultResolveFrame, run } from "remix/component"
 
 // Pages whose HTML is the same for every visitor. Only these may be replayed from the HTTP cache on Back/Forward;
 // dashboard, plan, verify and the auth pages depend on who is signed in, so they always go to the network.
-const PUBLIC_PAGES = new Set(["/", "/docs", "/about", "/privacy", "/terms"])
+const PUBLIC_PAGES = new Set(["/", "/docs", "/about", "/announcements", "/privacy", "/terms"])
 
 const publicPath = (url: string) => {
   const { pathname } = new URL(url)

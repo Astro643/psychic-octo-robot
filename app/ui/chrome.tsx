@@ -23,6 +23,7 @@ function FootLinks() {
       <nav class="foot-links" aria-label="Footer">
         <a href="/docs" {...PREFETCH}>Docs</a>
         <a href="/about" {...PREFETCH}>About</a>
+        <a href="/announcements" {...PREFETCH}>Announcements</a>
         <a href="/privacy" {...PREFETCH}>Privacy</a>
         <a href="/terms" {...PREFETCH}>Terms</a>
         {inviteHref ? <a href={inviteHref}>Add to Discord</a> : null}

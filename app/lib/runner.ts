@@ -245,6 +245,9 @@ async function runAgent(runId: string) {
         steps: state.steps,
         answer: state.answer || null,
         backend: "modal",
+        route: plan.route ?? null,
+        intent: plan.intent ?? null,
+        intentConfidence: plan.intentConfidence ?? null,
       })}`,
     )
 

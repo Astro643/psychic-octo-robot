@@ -35,5 +35,6 @@ export const routes = route({
   terms: "/terms",
   docs: "/docs",
   about: "/about",
+  announcements: "/announcements",
   notFound: get("/*path"),
 })

@@ -80,10 +80,10 @@ function HomeRail() {
           <path d="M2.5 5h19L12 20.5z" fill="currentColor" />
         </svg>
       </div>
-      <a class="rail-pill" href="/docs" {...PREFETCH}>
-        <span>Closed beta</span>
+      <a class="rail-pill" href="/announcements" {...PREFETCH}>
+        <span>Live</span>
         <span class="bar" aria-hidden="true">|</span>
-        <b>Read the docs</b>
+        <b>Announcements</b>
         <span aria-hidden="true">→</span>
       </a>
       <h1 class="rail-title">

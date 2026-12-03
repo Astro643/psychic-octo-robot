@@ -8,6 +8,7 @@ import { auth, sendVerificationForUser } from "../lib/auth.ts"
 import { canClaimTrial, effectivePlan } from "../lib/tier.ts"
 import { routes } from "../routes.ts"
 import { AboutPage, meta as aboutMeta } from "../pages/about.tsx"
+import { AnnouncementsPage, meta as announcementsMeta } from "../pages/announcements.tsx"
 import { DashboardPage, meta as dashboardMeta } from "../pages/dashboard.tsx"
 import { DocsPage, meta as docsMeta } from "../pages/docs.tsx"
 import { ForgotPage, meta as forgotMeta } from "../pages/forgot.tsx"
@@ -420,6 +421,9 @@ export default createController(routes, {
     },
     about(context) {
       return context.render(<Document meta={aboutMeta}><AboutPage /></Document>)
+    },
+    announcements(context) {
+      return context.render(<Document meta={announcementsMeta}><AnnouncementsPage /></Document>)
     },
     notFound(context) {
       return context.render(<Document meta={notFoundMeta}><NotFoundPage /></Document>, { status: 404 })

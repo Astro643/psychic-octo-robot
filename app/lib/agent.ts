@@ -12,11 +12,17 @@ import {
 
 export const MAX_AGENT_TURNS = 12;
 
+export type AgentRoute = "fastlane" | "specialist" | "main";
+
 export interface AgentPlan {
   type: "plan";
   prompt: string;
   summary: string;
   steps: AgentToolCall[];
+  // Internal routing metadata for trajectory logs — never shown to users.
+  route?: AgentRoute;
+  intent?: string;
+  intentConfidence?: number;
 }
 
 export interface AgentMessage {
@@ -54,7 +60,10 @@ ${knowledgeFacts()}`;
 
 function parseAgentPlan(input: unknown): AgentPlan | { type: "answer"; answer: string } | null {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
-  const value = input as { type?: unknown; prompt?: unknown; summary?: unknown; steps?: unknown; answer?: unknown };
+  const value = input as {
+    type?: unknown; prompt?: unknown; summary?: unknown; steps?: unknown; answer?: unknown;
+    route?: unknown; intent?: unknown; intentConfidence?: unknown;
+  };
   if (value.type === "answer" && typeof value.answer === "string" && value.answer.trim()) {
     return { type: "answer", answer: value.answer.trim() };
   }
@@ -75,6 +84,9 @@ function parseAgentPlan(input: unknown): AgentPlan | { type: "answer"; answer: s
     prompt: typeof value.prompt === "string" ? value.prompt : "",
     summary: value.summary.trim(),
     steps: steps as AgentToolCall[],
+    route: typeof value.route === "string" ? (value.route as AgentRoute) : undefined,
+    intent: typeof value.intent === "string" ? value.intent : undefined,
+    intentConfidence: typeof value.intentConfidence === "number" ? value.intentConfidence : undefined,
   };
 }
 
@@ -172,15 +184,24 @@ export async function generateAgentPlan(
     (HAS_CONJUNCTION.test(prompt) && isDiscordPrompt(prompt));
   if (fastlaneCandidate && opts?.guildEntities) {
     const fast = await fastLanePlan(prompt, intent.label, intent.confidence, await opts.guildEntities());
-    if (fast) return fast;
+    if (fast) {
+      return { ...fast, route: "fastlane", intent: intent.label, intentConfidence: intent.confidence };
+    }
   }
   const request = JSON.stringify({ prompt });
   let system = AGENT_PLAN_SYSTEM + PLAN_NOTE(opts?.plan);
   if (opts?.discordConnected === false) system += NO_DISCORD_NOTE;
+  const meta = { intent: intent.label, intentConfidence: intent.confidence };
   const specialist = await trySpecialist(request, system, prompt, parseAgentPlan);
-  if (specialist) return specialist.type === "plan" ? { ...specialist, prompt } : specialist;
+  if (specialist) {
+    return specialist.type === "plan"
+      ? { ...specialist, prompt, route: "specialist", ...meta }
+      : specialist;
+  }
   const response = await generateValidated(request, system, parseAgentPlan);
-  return response.type === "plan" ? { ...response, prompt } : response;
+  return response.type === "plan"
+    ? { ...response, prompt, route: "main", ...meta }
+    : response;
 }
 
 // One agent turn in a single call: the model chooses the next tool or the
