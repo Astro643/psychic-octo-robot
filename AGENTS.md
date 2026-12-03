@@ -136,3 +136,7 @@ not query the database because Prisma Postgres bills per query).
 - Browser sessions bill per minute, so `sandbox_browse` sessions are limited by a gate (`SandboxGate`,
   `steelGate` in `agent-tools.ts`; it lives in this process's memory, so run a single instance): `STEEL_SLOTS`=2 concurrent, idle release after `STEEL_IDLE_SECONDS`=60
   (which also releases the Steel session), `STEEL_MAX_HOLD_SECONDS`=300, `STEEL_MAX_WAIT_SECONDS`=90.
+
+## Future work (noted, not built)
+- Blog + announcements section: new routes (`/blog`, `/blog/:slug`, `/announcements` or `/changelog`) in `app/routes.ts` + pages in `app/pages/`. Decide: public vs Console-only, markdown files vs DB table, RSS/sitemap if public.
+- Replace "closed beta" copy — appears in `app/pages/home.tsx` (rail-pill badge), `app/pages/about.tsx` ("What's next"), `app/pages/terms.tsx`. Awaiting owner's replacement wording.
