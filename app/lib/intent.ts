@@ -37,7 +37,7 @@ function norm(text: string): string {
   return text
     .normalize("NFKD")
     .toLowerCase()
-    .replace(/https?:\/\/\S+/g, " URL ")
+    .replace(/https?:\/\/\S+/g, " url ")
     .replace(/<@!?\d+>|<#\d+>|<@&\d+>|:\w+:/g, " ")
     .replace(/[^\w\s]/g, " ")
     .replace(/\s+/g, " ")

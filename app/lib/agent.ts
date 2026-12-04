@@ -1,4 +1,4 @@
-import { isDiscordPrompt } from "./gate.ts";
+import { discordScore } from "./gate.ts";
 import { classifyIntent } from "./intent.ts";
 import { FASTLANE_INTENTS, HAS_CONJUNCTION, fastlaneThreshold, fastLanePlan, type GuildEntities } from "./fastlane.ts";
 import { modalGenerateJson, modalLlmEnabled, specialistGenerateJson, specialistLlmEnabled } from "./modal-llm.ts";
@@ -14,6 +14,28 @@ export const MAX_AGENT_TURNS = 12;
 
 export type AgentRoute = "fastlane" | "specialist" | "main";
 
+// Intents that are Discord-server work by definition. The specialist gate
+// (gate.ts) is a second, independent opinion — a prompt goes to the
+// specialist when EITHER says Discord, so the two classifiers can't veto
+// each other on phrasing one of them hasn't seen.
+const DISCORD_INTENTS = new Set([
+  "channel_management",
+  "discord_other",
+  "inspection",
+  "messaging",
+  "moderation",
+  "permissions",
+  "role_management",
+]);
+
+// Specialist circuit breaker: after this many consecutive unusable/failed
+// responses the specialist is skipped for COOLDOWN_MS, then probed again.
+// A dead endpoint otherwise adds its full timeout to every Discord prompt.
+const SPECIALIST_FAILURE_LIMIT = 3;
+const SPECIALIST_COOLDOWN_MS = 5 * 60_000;
+let specialistFailures = 0;
+let specialistRetryAt = 0;
+
 export interface AgentPlan {
   type: "plan";
   prompt: string;
@@ -23,6 +45,7 @@ export interface AgentPlan {
   route?: AgentRoute;
   intent?: string;
   intentConfidence?: number;
+  gateScore?: number | null;
 }
 
 export interface AgentMessage {
@@ -122,23 +145,41 @@ async function generateValidated<T>(
   return parsed;
 }
 
-// The Discord specialist (SPECIALIST_LLM_URL, gated by app/lib/gate.ts) gets
-// one shot at Discord-domain prompts first; every failure — defer, malformed
-// JSON, wrong shape, timeout — falls through to the main chain, so it can
-// only ever help, never break a run.
+// The Discord specialist (SPECIALIST_LLM_URL, gated by the discord-domain
+// decision) gets one shot at Discord-domain prompts first; every failure —
+// defer, malformed JSON, wrong shape, timeout — falls through to the main
+// chain, so it can only ever help, never break a run. A circuit breaker
+// skips it entirely while the endpoint is failing.
 async function trySpecialist<T>(
   prompt: string,
   system: string,
-  gateText: string,
+  discordDomain: boolean,
   parse: (value: unknown) => T | null,
 ): Promise<T | null> {
-  if (!specialistLlmEnabled() || !isDiscordPrompt(gateText)) return null;
+  if (!specialistLlmEnabled() || !discordDomain) return null;
+  if (Date.now() < specialistRetryAt) return null;
+  const recordFailure = (why: string, error?: unknown) => {
+    specialistFailures += 1;
+    if (specialistFailures >= SPECIALIST_FAILURE_LIMIT) {
+      specialistRetryAt = Date.now() + SPECIALIST_COOLDOWN_MS;
+      console.warn(
+        `[specialist-llm] ${why}; circuit open for ${SPECIALIST_COOLDOWN_MS / 60_000}min after ${specialistFailures} consecutive failures`,
+        error ?? "",
+      );
+    } else {
+      console.warn(`[specialist-llm] ${why}; using main model`, error ?? "");
+    }
+  };
   try {
     const parsed = parse(await specialistGenerateJson<unknown>(prompt, system));
-    if (parsed) return parsed;
-    console.warn("[specialist-llm] unusable response; using main model");
+    if (parsed) {
+      specialistFailures = 0;
+      specialistRetryAt = 0;
+      return parsed;
+    }
+    recordFailure("unusable response");
   } catch (error) {
-    console.warn("[specialist-llm] request failed; using main model:", error);
+    recordFailure("request failed", error);
   }
   return null;
 }
@@ -175,24 +216,26 @@ export async function generateAgentPlan(
   // Deterministic fast lane first: high-confidence intents with clean slots
   // become a plan in code — no model call, no hallucinated IDs.
   const intent = classifyIntent(prompt);
+  const gateScore = discordScore(prompt);
+  const discordDomain = gateScore === null || gateScore > 0 || DISCORD_INTENTS.has(intent.label);
   // Multi-step attempts: any Discord-ish prompt with a conjunction gets a
   // clause-split shot — each fragment self-classifies, so the top-level
   // label/confidence doesn't matter. discord_other also qualifies alone.
   const fastlaneCandidate =
     (FASTLANE_INTENTS.has(intent.label) && intent.confidence >= fastlaneThreshold(intent.label)) ||
     intent.label === "discord_other" ||
-    (HAS_CONJUNCTION.test(prompt) && isDiscordPrompt(prompt));
+    (HAS_CONJUNCTION.test(prompt) && discordDomain);
   if (fastlaneCandidate && opts?.guildEntities) {
     const fast = await fastLanePlan(prompt, intent.label, intent.confidence, await opts.guildEntities());
     if (fast) {
-      return { ...fast, route: "fastlane", intent: intent.label, intentConfidence: intent.confidence };
+      return { ...fast, route: "fastlane", intent: intent.label, intentConfidence: intent.confidence, gateScore };
     }
   }
   const request = JSON.stringify({ prompt });
   let system = AGENT_PLAN_SYSTEM + PLAN_NOTE(opts?.plan);
   if (opts?.discordConnected === false) system += NO_DISCORD_NOTE;
-  const meta = { intent: intent.label, intentConfidence: intent.confidence };
-  const specialist = await trySpecialist(request, system, prompt, parseAgentPlan);
+  const meta = { intent: intent.label, intentConfidence: intent.confidence, gateScore };
+  const specialist = await trySpecialist(request, system, discordDomain, parseAgentPlan);
   if (specialist) {
     return specialist.type === "plan"
       ? { ...specialist, prompt, route: "specialist", ...meta }
@@ -213,7 +256,11 @@ export async function generateAgentTurn(
   const prompt = JSON.stringify({ conversation: messages });
   let system = AGENT_TURN_SYSTEM + PLAN_NOTE(opts?.plan);
 
-  const specialist = await trySpecialist(prompt, system, lastUserText(messages), parseAgentTurn);
+  const lastText = lastUserText(messages);
+  const turnIntent = classifyIntent(lastText);
+  const turnScore = discordScore(lastText);
+  const discordDomain = turnScore === null || turnScore > 0 || DISCORD_INTENTS.has(turnIntent.label);
+  const specialist = await trySpecialist(prompt, system, discordDomain, parseAgentTurn);
   if (specialist) return specialist;
 
   if (!modalLlmEnabled()) throw new Error("MODAL_LLM_URL is not configured");

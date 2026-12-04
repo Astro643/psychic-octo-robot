@@ -80,13 +80,17 @@ Single Remix 3.3.0 app: marketing site + Console overlay + agent backend
      verified identical to its sklearn source). Confident Discord intents go
      to `app/lib/fastlane.ts`, which builds the plan in code (slot grammars +
      live guild entity resolution, ~5ms, no model call); anything ambiguous
-     returns null and falls through.
-  2. `app/lib/gate.ts` — binary Discord/not gate (verified identical to its
-     sklearn source) routes Discord prompts to the optional specialist
-     (`SPECIALIST_LLM_URL`, 350M); any failure falls through to the main
-     model.
+     returns null and falls through. `discord_other` and unplaceable clauses
+     get a ranked slot-grammar fallback (`parseDiscordOther`) before giving up.
+  2. Discord-domain decision — `app/lib/gate.ts` (binary TF-IDF gate,
+     `discordScore()` exposes the raw logit for trajectory tuning) OR a
+     discord_* intent label — routes to the optional specialist
+     (`SPECIALIST_LLM_URL`, 350M). The specialist has a circuit breaker:
+     3 consecutive unusable/failed responses skips it for 5 minutes.
+     Any failure falls through to the main model.
   3. `modalGenerateJson` — the main model, last resort. Completed runs log
-     one `[trajectory]` JSONL line (steps + answer) for fine-tuning data.
+     one `[trajectory]` JSONL line (steps + answer + route/intent/gateScore)
+     for fine-tuning data.
 - Bot-facing JSON API also accepts `Authorization: Bearer $AGENT_API_KEY`.
 
 ## Env vars (see .env.example)

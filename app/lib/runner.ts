@@ -248,6 +248,7 @@ async function runAgent(runId: string) {
         route: plan.route ?? null,
         intent: plan.intent ?? null,
         intentConfidence: plan.intentConfidence ?? null,
+        gateScore: plan.gateScore ?? null,
       })}`,
     )
 

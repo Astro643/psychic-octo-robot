@@ -160,7 +160,7 @@ const CHANNEL_NAME = "([\\w-]{1,90})";
 function parseChannelManagement(t: string, entities: GuildEntities | null): ClauseResult | null {
   // create: "create/make/add (a|an) (new) (text|voice|category|forum)? channel (called|named) #name"
   let m = new RegExp(
-    `(?:create|make|add|set ?up)\\s+(?:a\\s+|an\\s+|the\\s+)?(?:(text|voice|category|forum)\\s+)?(?:new\\s+)?channel\\s+(?:called\\s+|named\\s+)?#?${CHANNEL_NAME}`,
+    `(?:create|make|add|set ?up)\\s+(?:a\\s+|an\\s+|the\\s+)?(?:(text|voice|category|forum)\\s+)?(?:new\\s+)?channel\\s+(?:(?:called|named)\\s+(?:as\\s+)?|as\\s+)?#?${CHANNEL_NAME}`,
     "i",
   ).exec(t);
   if (m) {
@@ -285,7 +285,7 @@ function parseRoleManagement(t: string, entities: GuildEntities | null): ClauseR
     ]);
   }
   // create role: "create/make (a|an) (new) role (called|named) X"
-  m = /(?:create|make)\s+(?:a\s+|an\s+|the\s+)?(?:new\s+)?role\s*(?:called\s+|named\s+)?([\w -]{1,80})/i.exec(t);
+  m = /(?:create|make)\s+(?:a\s+|an\s+|the\s+)?(?:new\s+)?role\s*(?:(?:called|named)\s+(?:as\s+)?|as\s+)?([\w -]{1,80})/i.exec(t);
   if (m) {
     const name = m[1].replace(/\s*role\s*$/, "").trim();
     if (!name) return null;
@@ -347,6 +347,26 @@ function parseByIntent(
   }
 }
 
+// discord_other means "Discord-ish but the classifier couldn't pick an
+// action". Rather than giving up, try each slot grammar in probability
+// order — a grammar match is itself strong evidence, so a low floor is
+// enough. inspection is excluded: its catch-all would match anything.
+const DISCORD_OTHER_FLOOR = 0.05;
+const DISCORD_OTHER_ORDER = ["messaging", "channel_management", "role_management", "moderation"] as const;
+
+function parseDiscordOther(text: string, entities: GuildEntities | null): ClauseResult | null {
+  const ci = classifyIntent(text);
+  const ranked = [...DISCORD_OTHER_ORDER].sort(
+    (a, b) => (ci.probabilities[b] ?? 0) - (ci.probabilities[a] ?? 0),
+  );
+  for (const intent of ranked) {
+    if ((ci.probabilities[intent] ?? 0) < DISCORD_OTHER_FLOOR) break;
+    const parsed = parseByIntent(text, intent, entities);
+    if (parsed) return parsed;
+  }
+  return null;
+}
+
 // Returns a complete AgentPlan for high-confidence, slot-clean intents —
 // single or multi-step; null means "not mine" → model cascade.
 //
@@ -362,11 +382,17 @@ export async function fastLanePlan(
 ): Promise<AgentPlan | null> {
   const hasConjunction = HAS_CONJUNCTION.test(prompt);
 
-  // Single action — only when there's no conjunction to drop, the label is a
-  // fast-lane intent, and confidence clears its per-intent threshold.
-  // Conjunction prompts and discord_other skip this entirely: they go
-  // straight to clause splitting, where each fragment self-classifies.
-  if (!hasConjunction && intent !== "discord_other") {
+  // Single action — only when there's no conjunction to drop. discord_other
+  // skips the confidence gate entirely and gets the ranked-grammar shot;
+  // other intents still need their per-intent threshold.
+  if (!hasConjunction) {
+    if (intent === "discord_other") {
+      const alt = parseDiscordOther(prompt, entities);
+      if (alt) {
+        return { type: "plan", prompt, summary: alt.summary, steps: alt.steps };
+      }
+      return null;
+    }
     if (confidence < fastlaneThreshold(intent)) return null;
     const single = parseByIntent(prompt, intent, entities);
     if (single) {
@@ -386,8 +412,13 @@ export async function fastLanePlan(
   const results: ClauseResult[] = [];
   for (const clauseText of clauses) {
     const ci = classifyIntent(clauseText);
-    if (!FASTLANE_INTENTS.has(ci.label) || ci.confidence < CLAUSE_MIN_CONFIDENCE) return null;
-    const parsed = parseByIntent(clauseText, ci.label, entities);
+    let parsed: ClauseResult | null = null;
+    if (FASTLANE_INTENTS.has(ci.label) && ci.confidence >= CLAUSE_MIN_CONFIDENCE) {
+      parsed = parseByIntent(clauseText, ci.label, entities);
+    }
+    // Clauses the classifier couldn't place (discord_other, low confidence)
+    // still get a shot at the slot grammars — same ranked fallback as above.
+    parsed ??= parseDiscordOther(clauseText, entities);
     if (!parsed) return null;
     results.push(parsed);
   }

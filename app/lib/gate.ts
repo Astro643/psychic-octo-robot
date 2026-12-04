@@ -37,7 +37,7 @@ function norm(text: string): string {
   return text
     .normalize("NFKD")
     .toLowerCase()
-    .replace(/https?:\/\/\S+/g, " URL ")
+    .replace(/https?:\/\/\S+/g, " url ")
     .replace(/<@!?\d+>|<#\d+>|<@&\d+>|:\w+:/g, " ")
     .replace(/[^\w\s]/g, " ")
     .replace(/\s+/g, " ")
@@ -55,12 +55,12 @@ function* ngrams(text: string): Generator<string> {
   for (let i = 0; i + 1 < m.length; i++) yield `${m[i]} ${m[i + 1]}`;
 }
 
-// True when the prompt looks like a Discord-server task. Returns true on any
-// internal error so a broken gate degrades to "try the specialist" (which
-// itself falls back to the main model) rather than skipping it silently.
-export function isDiscordPrompt(text: string): boolean {
+// Raw decision score (logit) for the Discord-vs-not classifier, or null when
+// the model is missing or scoring fails. Positive means Discord-domain.
+// Exposed for trajectory logging so the >0 threshold can be tuned offline.
+export function discordScore(text: string): number | null {
   const model = loadModel();
-  if (!model) return true;
+  if (!model) return null;
   try {
     const counts = new Map<string, number>();
     for (const t of ngrams(text)) counts.set(t, (counts.get(t) ?? 0) + 1);
@@ -76,9 +76,17 @@ export function isDiscordPrompt(text: string): boolean {
     const l2 = Math.sqrt(norm2) || 1;
     let score = model.intercept;
     for (const [idx, v] of feats) score += model.coef[idx] * (v / l2);
-    return score > 0;
+    return score;
   } catch (error) {
-    console.error("[gate] scoring failed; defaulting to discord:", error);
-    return true;
+    console.error("[gate] scoring failed:", error);
+    return null;
   }
+}
+
+// True when the prompt looks like a Discord-server task. Returns true on any
+// internal error so a broken gate degrades to "try the specialist" (which
+// itself falls back to the main model) rather than skipping it silently.
+export function isDiscordPrompt(text: string): boolean {
+  const score = discordScore(text);
+  return score === null ? true : score > 0;
 }
