@@ -28,7 +28,7 @@ export function fastlaneThreshold(intent: string): number {
 }
 
 // Shared conjunction detector — a prompt containing these may be multi-step.
-export const HAS_CONJUNCTION = /\b(?:and|then|also)\b|,/;
+export const HAS_CONJUNCTION = /\b(?:and|then|also)\b|,/i;
 // Clause-level confidence can be a bit lower: each fragment is shorter and
 // the all-or-nothing rule means a wrong clause kills the whole plan anyway.
 const CLAUSE_MIN_CONFIDENCE = 0.85;
@@ -69,11 +69,15 @@ export async function fetchGuildEntities(guildId: string): Promise<GuildEntities
     return res.json();
   };
   try {
+    // Channels and roles are required. Members need the privileged Server Members intent and bans need the Ban
+    // Members permission, so a refusal there must not throw away the rest: those lists are simply empty, and
+    // moderation prompts then fall through to the model instead of the whole fast lane switching off.
+    const optional = (path: string) => get(path).catch(() => []);
     const [channels, roles, members, bans] = await Promise.all([
       get(`/guilds/${guildId}/channels`),
       get(`/guilds/${guildId}/roles`),
-      get(`/guilds/${guildId}/members?limit=100`),
-      get(`/guilds/${guildId}/bans?limit=1000`),
+      optional(`/guilds/${guildId}/members?limit=100`),
+      optional(`/guilds/${guildId}/bans?limit=1000`),
     ]);
     const entities: GuildEntities = {
       channels: (channels as { id: string; name?: string; type: number }[])
@@ -113,7 +117,9 @@ function lower(text: string): string {
 
 // Resolve a channel/role/member/ban name or raw ID/mention to an ID.
 // Returns the ID, or null when missing/ambiguous. Never guesses.
-function resolveEntity(kind: EntityKind, raw: string, entities: GuildEntities): string | null {
+// `exactOnly` is for actions that cannot be undone (ban, kick, delete): a substring match is a guess, and for
+// members only the first 100 are known, so a unique partial hit could be the wrong person.
+function resolveEntity(kind: EntityKind, raw: string, entities: GuildEntities, exactOnly = false): string | null {
   const mention = MENTION.exec(raw.trim());
   if (mention) return mention[1];
   if (SNOWFLAKE.test(raw.trim())) return raw.trim();
@@ -123,6 +129,7 @@ function resolveEntity(kind: EntityKind, raw: string, entities: GuildEntities): 
   const exact = list.filter((e) => e.name.toLowerCase() === wanted);
   if (exact.length === 1) return exact[0].id;
   if (exact.length > 1) return null; // ambiguous — let the model ask
+  if (exactOnly) return null;
   const partial = list.filter((e) => e.name.toLowerCase().includes(wanted));
   return partial.length === 1 ? partial[0].id : null;
 }
@@ -158,18 +165,22 @@ function parseInspection(t: string): ClauseResult {
 const CHANNEL_NAME = "([\\w-]{1,90})";
 
 function parseChannelManagement(t: string, entities: GuildEntities | null): ClauseResult | null {
-  // create: "create/make/add (a|an) (new) (text|voice|category|forum)? channel (called|named) #name"
-  let m = new RegExp(
-    `(?:create|make|add|set ?up)\\s+(?:a\\s+|an\\s+|the\\s+)?(?:(text|voice|category|forum)\\s+)?(?:new\\s+)?channel\\s+(?:(?:called|named)\\s+(?:as\\s+)?|as\\s+)?#?${CHANNEL_NAME}`,
+  // create: "create/make/add (a|an) (new) (text|voice|category|forum)? channel (called|named|as) name" or "... channel #name".
+  // The name must be introduced by called/named/as or a #, and must be the end of the sentence: otherwise
+  // "create a channel for announcements" would make a channel called "for", and "called gaming lounge" one called
+  // "gaming". Anything that does not fit cleanly goes to the model, which can ask.
+  const m0 = new RegExp(
+    `(?:create|make|add|set ?up)\\s+(?:a\\s+|an\\s+|the\\s+)?(?:new\\s+)?(?:(text|voice|category|forum)\\s+)?channel\\s+(?:(?:called|named)\\s+(?:as\\s+)?|as\\s+|#)#?${CHANNEL_NAME}\\s*[.!]?\\s*$`,
     "i",
   ).exec(t);
-  if (m) {
-    const name = m[2].replace(/\s*channel\s*$/, "");
-    const typeWord = m[1] ?? (/\b(voice|category|forum)\b/.exec(t)?.[0] ?? "text");
+  if (m0) {
+    const name = m0[2];
+    const typeWord = (m0[1] ?? "text").toLowerCase();
     return clause(`Create a ${typeWord} channel #${name}`, [
       step("discord_create_channel", `Create #${name}`, { name, type: typeWord }),
     ]);
   }
+  let m: RegExpExecArray | null;
   if (!entities) return null;
   // rename: "rename #old (channel) to #new"
   m = new RegExp(`rename\\s+(?:the\\s+|channel\\s+)?#?${CHANNEL_NAME}\\s*(?:channel\\s+)?(?:to|as)\\s+#?${CHANNEL_NAME}`, "i").exec(t);
@@ -198,7 +209,7 @@ function parseChannelManagement(t: string, entities: GuildEntities | null): Clau
   // delete: "delete (the) #name channel" / "delete channel #name"
   m = new RegExp(`(?:delete|remove)\\s+(?:the\\s+)?(?:channel\\s+)?#?${CHANNEL_NAME}\\s*(?:channel)?`, "i").exec(t);
   if (m && /channel|#/.test(t)) {
-    const id = resolveEntity("channels", m[1], entities);
+    const id = resolveEntity("channels", m[1], entities, true);
     if (!id) return null;
     return clause(`Delete channel #${m[1]}`, [
       step("discord_delete_channel", `Delete #${m[1]}`, { channel_id: id }),
@@ -278,14 +289,15 @@ function parseRoleManagement(t: string, entities: GuildEntities | null): ClauseR
   m = /(?:delete|remove)\s+(?:the\s+)?([\w -]{1,60}?)\s+role\b/i.exec(t);
   if (m && !/\bfrom\b/.test(t)) {
     if (!entities) return null;
-    const roleId = resolveEntity("roles", m[1], entities);
+    const roleId = resolveEntity("roles", m[1], entities, true);
     if (!roleId) return null;
     return clause(`Delete role ${m[1]}`, [
       step("discord_delete_role", `Delete role`, { role_id: roleId }),
     ]);
   }
   // create role: "create/make (a|an) (new) role (called|named) X"
-  m = /(?:create|make)\s+(?:a\s+|an\s+|the\s+)?(?:new\s+)?role\s*(?:(?:called|named)\s+(?:as\s+)?|as\s+)?([\w -]{1,80})/i.exec(t);
+  // The name must follow called/named/as and end the sentence; "create a role for moderators" is left to the model.
+  m = /(?:create|make)\s+(?:a\s+|an\s+|the\s+)?(?:new\s+)?role\s+(?:(?:called|named)\s+(?:as\s+)?|as\s+)([\w -]{1,80}?)\s*[.!]?\s*$/i.exec(t);
   if (m) {
     const name = m[1].replace(/\s*role\s*$/, "").trim();
     if (!name) return null;
@@ -313,7 +325,7 @@ function parseModeration(t: string, entities: GuildEntities | null): ClauseResul
   if (!entities) return null;
   // unban resolves against the ban list (banned users aren't members)
   const kind: EntityKind = action === "unban" ? "bans" : "members";
-  const userId = resolveEntity(kind, raw, entities);
+  const userId = resolveEntity(kind, raw, entities, true);
   if (!userId) return null;
   const tool = action === "ban" ? "discord_ban_member" : action === "kick" ? "discord_kick_member" : "discord_unban_member";
   const args: Record<string, unknown> = { user_id: userId };

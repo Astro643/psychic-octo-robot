@@ -89,7 +89,8 @@ Single Remix 3.3.0 app: marketing site + Console overlay + agent backend
      3 consecutive unusable/failed responses skips it for 5 minutes.
      Any failure falls through to the main model.
   3. `modalGenerateJson` — the main model, last resort. Completed runs log
-     one `[trajectory]` JSONL line (steps + answer + route/intent/gateScore)
+     one `[trajectory]` JSONL line (only when `LOG_TRAJECTORIES=1`; off by default because it
+     writes prompts and tool outputs to process logs, which the privacy policy's 30-day deletion does not cover) (steps + answer + route/intent/gateScore)
      for fine-tuning data.
 - Bot-facing JSON API also accepts `Authorization: Bearer $AGENT_API_KEY`.
 
@@ -144,3 +145,21 @@ not query the database because Prisma Postgres bills per query).
 ## Future work (noted, not built)
 - Announcements section SHIPPED at `/announcements` (`app/pages/announcements.tsx`); homepage badge now reads "Live | Announcements". A blog section was considered and dropped.
 - Still open: "closed beta" wording in `app/pages/about.tsx` ("What's next") and `app/pages/terms.tsx`.
+
+## Security and run-state rules (keep these true)
+- A run saves `state.current` ("chosen" before approval, "running" once its tool starts) together with the queue it
+  came from. After a restart a "chosen" call is handled again (its approval is still on the run row); a "running"
+  call is recorded as interrupted with an unknown outcome and is never executed a second time.
+- `requiresApproval(tool, args, ctx)`: every `http_request` and the hard-to-undo Discord tools always ask. Once a run
+  is tainted (it has read Discord content, web pages or HTTP responses), `sandbox_browse` and, on a Trial
+  sandbox with open internet, `sandbox_exec` also ask, because injected text could be steering them to leak data.
+- `http_request` goes through `safe-http.ts`: the private-address check runs inside the socket lookup (no DNS
+  rebinding), redirects are re-checked, non-GET redirects to another site are refused, other headers are not
+  forwarded cross-site, and bodies are read with a byte cap. Approval cards show the body and headers too.
+- Full tool access is Trial or operator only; no plan, Free, or a failed plan lookup gets the restricted set.
+- `setRunStatus` never overwrites `cancelled`; approval decisions and the daily run cap are single SQL statements
+  (`decideRunApproval`, `createRunWithinLimit`).
+- `sandbox_exec` runs under `bash -c` (the syntax check also uses bash, locally via `checkShellSyntax`); command
+  output is capped as it streams.
+- Form posts (`/login`, `/plan`, ...) get the same Origin check as the Console API; login failures, password-reset
+  and verification emails are throttled in `controller.tsx` (Better Auth's own limiter does not see these calls).

@@ -46,7 +46,12 @@ export function windowLimiter(windowMs: number, maxKeys = 5000) {
   const recent = (key: string) => {
     const now = Date.now()
     const list = (hits.get(key) ?? []).filter((t) => now - t < windowMs)
-    if (!hits.has(key) && hits.size >= maxKeys) hits.clear() // bound memory
+    if (!hits.has(key) && hits.size >= maxKeys) {
+      // Bound memory by dropping the oldest key only. Clearing the whole map would let anyone who can mint
+      // many distinct keys reset every other person's limit.
+      const oldest = hits.keys().next()
+      if (!oldest.done) hits.delete(oldest.value)
+    }
     hits.set(key, list)
     return list
   }
@@ -73,12 +78,15 @@ function allowedHosts(request: Request) {
   return hosts
 }
 
-// Defence in depth on top of SameSite cookies: a state-changing call from the Console API must come from our own
-// pages. Requests without an Origin (scripts using the bearer key) are allowed unless the browser marks them
-// cross-site. Better Auth checks its own routes, and Discord's endpoint is signed.
+// Routes that check the caller some other way: Better Auth validates its own origin, and Discord's endpoint is signed.
+const SELF_AUTHENTICATED = ["/api/auth/", "/api/discord/interactions"]
+
+// Defence in depth on top of SameSite cookies: every state-changing request (the Console API and the native form
+// posts such as /login, /plan and /logout) must come from our own pages. Requests without an Origin (scripts
+// using the bearer key) are allowed unless the browser marks them cross-site.
 export function isCrossSiteWrite(request: Request, pathname: string) {
   if (["GET", "HEAD", "OPTIONS"].includes(request.method)) return false
-  if (!pathname.startsWith("/api/controller/")) return false
+  if (SELF_AUTHENTICATED.some((prefix) => pathname.startsWith(prefix))) return false
   const origin = request.headers.get("origin")
   if (origin) {
     try {
@@ -90,4 +98,35 @@ export function isCrossSiteWrite(request: Request, pathname: string) {
   if (request.headers.get("authorization")) return false
   const site = request.headers.get("sec-fetch-site")
   return Boolean(site) && site !== "same-origin" && site !== "none"
+}
+
+// A same-site path to send someone to after login, or the fallback. Browsers read a backslash as a slash, so
+// "/\\evil.com" would otherwise act like "//evil.com" and leave the site; control characters are refused too.
+export function safeNextPath(raw: unknown, fallback = "/dashboard"): string {
+  if (typeof raw !== "string" || raw.length > 2000) return fallback
+  if (!raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) return fallback
+  if (/[\u0000-\u001f\u007f]/.test(raw)) return fallback
+  return raw
+}
+
+// Reads a fetch Response body as text but stops after `max` bytes, so a huge or endless body cannot fill memory.
+export async function readResponseText(response: Response, max: number): Promise<{ text: string; truncated: boolean }> {
+  if (!response.body) return { text: "", truncated: false }
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  let truncated = false
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    size += value.byteLength
+    if (size > max) {
+      chunks.push(value.subarray(0, value.byteLength - (size - max)))
+      truncated = true
+      await reader.cancel().catch(() => {})
+      break
+    }
+    chunks.push(value)
+  }
+  return { text: Buffer.concat(chunks).toString("utf8"), truncated }
 }

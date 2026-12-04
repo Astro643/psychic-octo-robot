@@ -26,7 +26,7 @@ import { handleDiscordInteraction } from "../lib/discord.ts"
 import { ForgotForm, LoginForm, PlanForm, ResetPasswordForm, SignupForm, parseSafe, restoredText } from "../lib/forms.ts"
 import { RecentRuns } from "../ui/recent-runs.tsx"
 import { StatusCard } from "../ui/status-card.tsx"
-import { clientIp } from "../lib/net.ts"
+import { clientIp, safeNextPath, windowLimiter } from "../lib/net.ts"
 import * as serverActions from "./server.tsx"
 
 interface SessionUser {
@@ -80,13 +80,32 @@ function authError(error: unknown, fallback: string) {
   return body?.message || fallback
 }
 
-function safeNext(raw: unknown): string {
-  if (typeof raw !== "string" || !raw.startsWith("/") || raw.startsWith("//")) return "/dashboard"
-  return raw
-}
+const safeNext = (raw: unknown) => safeNextPath(raw)
 
 // The login and signup forms only carry a ?next= value when it isn't the default landing page.
 const nextParam = (next: string) => (next === "/dashboard" ? undefined : next)
+
+// The form posts below call Better Auth directly, which skips the rate limiter on its own HTTP routes, so the
+// throttling is done here. All of it is per process (run a single instance) and fails closed to a slower response,
+// never to a different answer, so none of it can be used to find out which emails have accounts.
+const LOGIN_WINDOW_MS = 10 * 60_000
+const failedLoginsByIp = windowLimiter(LOGIN_WINDOW_MS)
+const failedLoginsByEmail = windowLimiter(LOGIN_WINDOW_MS)
+const LOGIN_IP_LIMIT = 30
+const LOGIN_EMAIL_LIMIT = 8
+const resetByIp = windowLimiter(60 * 60_000)
+const resetByEmail = windowLimiter(60 * 60_000)
+const RESET_IP_LIMIT = 5
+const RESET_EMAIL_LIMIT = 3
+const verifyMailByUser = windowLimiter(10 * 60_000)
+const VERIFY_MAIL_LIMIT = 3
+
+// Counts the attempt and says whether it may go ahead.
+function allowOnce(limiter: ReturnType<typeof windowLimiter>, key: string, limit: number) {
+  if (limiter.count(key) >= limit) return false
+  limiter.hit(key)
+  return true
+}
 
 export default createController(routes, {
   actions: {
@@ -162,6 +181,15 @@ export default createController(routes, {
         )
       }
       const { email, password } = parsed.value
+      const ip = clientIp(context.request)
+      if (failedLoginsByIp.count(ip) >= LOGIN_IP_LIMIT || failedLoginsByEmail.count(email) >= LOGIN_EMAIL_LIMIT) {
+        return context.render(
+          <Document meta={loginMeta}>
+            <LoginPage error={"Too many failed attempts. Wait a few minutes and try again."} email={email} next={nextParam(next)} />
+          </Document>,
+          { status: 429 },
+        )
+      }
       try {
         const result = await auth.api.signInEmail({
           body: { email, password },
@@ -169,8 +197,11 @@ export default createController(routes, {
           returnHeaders: true,
         })
         const u = result.response.user as SessionUser
+        failedLoginsByEmail.reset(email)
         return authRedirect(next === "/dashboard" ? postAuthPath(u) : next, result.headers)
       } catch (error) {
+        failedLoginsByIp.hit(ip)
+        failedLoginsByEmail.hit(email)
         console.error("[auth] login failed:", error)
         return context.render(
           <Document meta={loginMeta}>
@@ -237,7 +268,7 @@ export default createController(routes, {
         console.error("[auth] signup failed:", error)
         return context.render(
           <Document meta={signupMeta}>
-            <SignupPage error={authError(error, "Could not create that account.")} next={nextParam(next)} />
+            <SignupPage error={"Could not create that account. If you already have one, log in instead."} next={nextParam(next)} />
           </Document>,
           { status: 400 },
         )
@@ -310,7 +341,7 @@ export default createController(routes, {
     async verifySubmit(context) {
       const user = await requireUser(context.request)
       if (!user) return redirect("/login", 303)
-      if (user.email && !user.emailVerified) {
+      if (user.email && !user.emailVerified && allowOnce(verifyMailByUser, user.id, VERIFY_MAIL_LIMIT)) {
         await sendVerificationForUser(user.email, "/dashboard")
       }
       return context.render(
@@ -328,7 +359,11 @@ export default createController(routes, {
     },
     async forgotSubmit(context) {
       const parsed = parseSafe(ForgotForm, await context.request.formData())
-      if (parsed.success) {
+      const withinLimits =
+        parsed.success &&
+        allowOnce(resetByIp, clientIp(context.request), RESET_IP_LIMIT) &&
+        allowOnce(resetByEmail, parsed.value.email, RESET_EMAIL_LIMIT)
+      if (parsed.success && withinLimits) {
         try {
           await auth.api.requestPasswordReset({
             body: { email: parsed.value.email, redirectTo: "/reset-password" },

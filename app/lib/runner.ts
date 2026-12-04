@@ -5,6 +5,7 @@ import {
   executeAgentTool,
   PREMIUM_TOOLS,
   requiresApproval,
+  taintsRun,
   type AgentToolCall,
   type AgentToolResult,
 } from "./agent-tools.ts"
@@ -47,6 +48,11 @@ interface AgentState {
   steps: { tool: string; label: string; ok: boolean; output: string }[]
   queue: AgentToolCall[]
   answer?: string
+  // The run has read content a stranger could have written (Discord messages, web pages). See tool-rules.ts.
+  tainted?: boolean
+  // The call being handled right now, saved together with the queue it was taken from so a restart can neither
+  // repeat it nor lose it. "chosen": picked, may still be waiting for approval. "running": its tool had started.
+  current?: { call: AgentToolCall; phase: "chosen" | "running" }
 }
 
 function initialAgentState(run: RunRow, plan: AgentPlan): AgentState {
@@ -58,6 +64,8 @@ function initialAgentState(run: RunRow, plan: AgentPlan): AgentState {
     steps: Array.isArray(prior?.steps) ? prior.steps : [],
     queue: Array.isArray(prior?.queue) ? prior.queue : [...plan.steps],
     answer: prior?.answer,
+    tainted: prior?.tainted === true,
+    current: prior?.current,
   }
 }
 
@@ -65,17 +73,32 @@ async function isCancelled(runId: string) {
   return (await getRunStatus(runId)) === "cancelled"
 }
 
-async function waitTick(runId: string) {
-  let fn: (() => void) | undefined
-  await Promise.race([
-    new Promise<void>((resolve) => {
-      fn = () => resolve()
-      waiters.set(runId, fn)
-    }),
-    sleep(DECISION_POLL_MS),
-  ])
-  if (fn) waiters.delete(runId)
+// Registers the wake-up BEFORE the run row is read. An approve/cancel that lands between the read and the wait then
+// still wakes the run at once instead of leaving it asleep until the next poll.
+function armWaiter(runId: string) {
+  let wake!: () => void
+  const promise = new Promise<void>((resolve) => (wake = resolve))
+  waiters.set(runId, wake)
+  return {
+    promise,
+    disarm: () => {
+      if (waiters.get(runId) === wake) waiters.delete(runId)
+    },
+  }
 }
+
+// Same value, whatever the key order: Postgres jsonb stores object keys in its own order, so a call that went
+// through the database must still compare equal to the original.
+function stable(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stable(v)}`).join(",")}}`
+  }
+  return JSON.stringify(value) ?? "null"
+}
+
+const sameCall = (a: AgentToolCall, b: AgentToolCall) => a.tool === b.tool && stable(a.arguments) === stable(b.arguments)
 
 // Waits for the owner to approve or reject a destructive tool call. The pending
 // call and its decision live in the runs.approval column so a restart resumes
@@ -83,7 +106,7 @@ async function waitTick(runId: string) {
 async function awaitApproval(runId: string, call: AgentToolCall): Promise<"approved" | "rejected" | "cancelled"> {
   const current = await getRun(runId)
   const existing = current?.approval as ApprovalInfo | null
-  if (!existing || existing.call.tool !== call.tool || JSON.stringify(existing.call.arguments) !== JSON.stringify(call.arguments)) {
+  if (!existing?.call || !sameCall(existing.call, call)) {
     const approval: ApprovalInfo = {
       token: crypto.randomUUID(),
       tool: call.tool,
@@ -100,16 +123,21 @@ async function awaitApproval(runId: string, call: AgentToolCall): Promise<"appro
 
   const deadline = Date.now() + APPROVAL_TIMEOUT_MS
   while (Date.now() < deadline) {
+    const waiter = armWaiter(runId)
     const run = await getRun(runId)
-    if (!run) return "cancelled"
-    if (run.status === "cancelled") return "cancelled"
+    if (!run || run.status === "cancelled") {
+      waiter.disarm()
+      return "cancelled"
+    }
     const approval = run.approval as ApprovalInfo | null
     if (approval?.decision) {
+      waiter.disarm()
       await setRunApproval(runId, null)
       await setRunStatus(runId, "processing")
       return approval.decision
     }
-    await waitTick(runId)
+    await Promise.race([waiter.promise, sleep(DECISION_POLL_MS)])
+    waiter.disarm()
   }
   await setRunApproval(runId, null)
   await setRunStatus(runId, "processing")
@@ -151,49 +179,66 @@ async function runAgent(runId: string) {
     return
   }
   const state = initialAgentState(run, plan)
-  await saveRunState(runId, state)
 
-  // The Free plan has no browser automation. The preview is checked when a run starts, but the
-  // agent picks later steps itself, so the limit is enforced again right before each tool executes.
+  // Full tool access is for the operator's key and for an active Trial. Everyone else (Free, no plan, or a plan
+  // lookup that failed) gets the restricted set, so a database blip can never widen access. The plan is read once;
+  // its end date is checked again before every tool, so a trial that runs out mid-run stops getting full access.
   const planInfo = await getPlanInfo(run.user_id).catch(() => null)
-  const isFree = effectivePlan(planInfo) === "free"
+  const isOperator = run.user_id === OPERATOR_USER_ID
+  const fullAccess = () => isOperator || effectivePlan(planInfo) === "trial"
   // Caps follow the plan; someone with no active plan gets the strictest ones. The operator's API key is uncapped.
-  const tier = run.user_id === OPERATOR_USER_ID ? ("operator" as const) : (planKind(planInfo) ?? ("free" as const))
+  const tier = () => (isOperator ? ("operator" as const) : (planKind(planInfo) ?? ("free" as const)))
+  const approvalContext = () => ({ tainted: state.tainted === true, openNetwork: fullAccess() })
+
   const execute = async (call: AgentToolCall): Promise<AgentToolResult> => {
-    if (isFree && PREMIUM_TOOLS.has(call.tool)) {
+    if (!fullAccess() && PREMIUM_TOOLS.has(call.tool)) {
       return { ok: false, output: "This tool is only available on the Trial plan." }
     }
     // Looked up before every Discord tool, so unlinking a server takes effect even in the middle of a run.
     const guildId = call.tool.startsWith("discord_")
       ? ((await discordLinkFor(run.user_id).catch(() => null))?.guild_id ?? null)
       : null
-    return executeAgentTool(call, { runId, free: isFree, guildId, userId: run.user_id, plan: tier })
+    return executeAgentTool(call, { runId, free: !fullAccess(), guildId, userId: run.user_id, plan: tier() })
   }
+
+  // Runs one approved (or approval-free) call. It is marked "running" and saved first, so a restart in the middle
+  // of it is recorded as an interrupted step with an unknown outcome rather than executed a second time.
+  const runCall = async (call: AgentToolCall) => {
+    state.current = { call, phase: "running" }
+    await saveRunState(runId, state)
+    const result = await execute(call)
+    if (taintsRun(call.tool, approvalContext())) state.tainted = true
+    state.current = undefined
+    pushToolExchange(state, call, result)
+    await saveRunState(runId, state)
+  }
+
+  // Picks up where an earlier process stopped.
+  if (state.current?.phase === "running") {
+    pushToolExchange(state, state.current.call, {
+      ok: false,
+      output: "The server restarted while this step was running, so whether it finished is unknown. Inspect the current state before retrying it.",
+    })
+    state.current = undefined
+  } else if (state.current?.phase === "chosen") {
+    state.queue.unshift(state.current.call) // handled again below; its approval (if any) is still on the run row
+    state.current = undefined
+  } else if ((run.approval as ApprovalInfo | null)?.call) {
+    // A run saved by an earlier version: its waiting call was never removed from the queue. Take it out so it
+    // is not asked about or run twice.
+    const waiting = (run.approval as ApprovalInfo).call
+    const at = state.queue.findIndex((queued) => sameCall(queued, waiting))
+    if (at >= 0) state.queue.splice(at, 1)
+    state.queue.unshift(waiting)
+  }
+  await saveRunState(runId, state)
 
   try {
     // Eager sandbox: when the plan touches the shell, create the run's sandbox
     // now so the first command (and any simulation) finds a warm box. The gate
     // still applies, and the idle timeout reaps it if the run never execs.
     if (plan.steps.some((step) => step.tool === "sandbox_exec")) {
-      await warmRunBox(runId, { restrictEgress: isFree })
-    }
-
-    // A pending approval survives restarts: resolve it before generating turns.
-    // awaitApproval returns an existing decision immediately, so a call that was
-    // approved but not yet executed still runs exactly once.
-    const pending = run.approval as ApprovalInfo | null
-    if (pending?.call) {
-      const decision = await awaitApproval(runId, pending.call)
-      if (decision === "cancelled") {
-        await finishRun(runId, "cancelled", { summary: plan.summary, steps: state.steps, answer: "Cancelled by the user." })
-        return
-      }
-      const result: AgentToolResult =
-        decision === "approved"
-          ? await execute(pending.call)
-          : { ok: false, output: "Rejected by the user." }
-      pushToolExchange(state, pending.call, result)
-      await saveRunState(runId, state)
+      await warmRunBox(runId, { restrictEgress: !fullAccess() })
     }
 
     while (state.steps.length < MAX_AGENT_TURNS) {
@@ -205,7 +250,7 @@ async function runAgent(runId: string) {
       let call = state.queue.shift() ?? null
       if (!call) {
         const turn = await generateAgentTurn(state.messages, {
-          plan: tier === "free" ? "free" : "full",
+          plan: fullAccess() ? "full" : "free",
         })
         if (turn.type === "final") {
           state.answer = turn.answer
@@ -213,44 +258,54 @@ async function runAgent(runId: string) {
         }
         call = turn.call
       }
+      // Saved together with the shortened queue: from here a restart finds this call in `current`, not twice.
+      state.current = { call, phase: "chosen" }
+      await saveRunState(runId, state)
 
-      if (requiresApproval(call.tool, call.arguments)) {
+      if (requiresApproval(call.tool, call.arguments, approvalContext())) {
         const decision = await awaitApproval(runId, call)
         if (decision === "cancelled") {
           await finishRun(runId, "cancelled", { summary: plan.summary, steps: state.steps, answer: "Cancelled by the user." })
           return
         }
-        const result: AgentToolResult =
-          decision === "approved"
-            ? await execute(call)
-            : { ok: false, output: "Rejected by the user." }
-        pushToolExchange(state, call, result)
+        if (decision === "approved") {
+          await runCall(call)
+        } else {
+          state.current = undefined
+          pushToolExchange(state, call, { ok: false, output: "Rejected by the user." })
+          await saveRunState(runId, state)
+        }
       } else {
-        const result = await execute(call)
-        pushToolExchange(state, call, result)
+        await runCall(call)
       }
-      await saveRunState(runId, state)
     }
 
-    // One JSONL row per finished run: real trajectories are the training data
-    // for the self-hosted model, so log them even when runs end early.
-    console.log(
-      `[trajectory] ${JSON.stringify({
-        type: "agent_trajectory",
-        runId,
-        userId: run.user_id,
-        tier,
-        prompt: plan.prompt,
-        summary: plan.summary,
-        steps: state.steps,
-        answer: state.answer || null,
-        backend: "modal",
-        route: plan.route ?? null,
-        intent: plan.intent ?? null,
-        intentConfidence: plan.intentConfidence ?? null,
-        gateScore: plan.gateScore ?? null,
-      })}`,
-    )
+    if (!state.answer && state.steps.length >= MAX_AGENT_TURNS) {
+      state.answer = `Stopped after the ${MAX_AGENT_TURNS}-step limit before reaching a final answer. The steps above show what was done; ask again to continue.`
+    }
+
+    // Optional training-data log: one JSONL row per finished run. It holds prompts and tool outputs (including
+    // Discord messages the agent read), which the privacy policy says are deleted after 30 days, and process logs
+    // are not. So it is off unless the operator sets LOG_TRAJECTORIES=1 and accepts that.
+    if (process.env.LOG_TRAJECTORIES === "1") {
+      console.log(
+        `[trajectory] ${JSON.stringify({
+          type: "agent_trajectory",
+          runId,
+          userId: run.user_id,
+          tier: tier(),
+          prompt: plan.prompt,
+          summary: plan.summary,
+          steps: state.steps,
+          answer: state.answer || null,
+          backend: "modal",
+          route: plan.route ?? null,
+          intent: plan.intent ?? null,
+          intentConfidence: plan.intentConfidence ?? null,
+          gateScore: plan.gateScore ?? null,
+        })}`,
+      )
+    }
 
     await finishRun(runId, "completed", {
       prompt: plan.prompt,

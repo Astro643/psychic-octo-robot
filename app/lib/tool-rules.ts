@@ -20,10 +20,54 @@ export const APPROVAL_TOOLS = new Set<AgentToolName>([
   "discord_remove_member_role",
 ]);
 
+// What a run may have learned from people or pages we do not control. Once a run has read any of it, its next
+// move could be steered by text a stranger wrote (prompt injection), so the tools that can carry data out to the
+// open internet then need a person's approval too.
+export interface ApprovalContext {
+  // The run has read content that is not trusted (Discord messages and names, web pages, HTTP responses).
+  tainted?: boolean;
+  // The run's sandbox can reach the open internet (Trial plan), not only package registries and code hosts.
+  openNetwork?: boolean;
+}
+
+// True when a successful call of this tool leaves untrusted text in the run's conversation.
+export function taintsRun(tool: string, ctx?: ApprovalContext): boolean {
+  if (tool.startsWith("discord_")) return /^discord_(get|list|read)_/.test(tool);
+  if (tool === "sandbox_exec") return Boolean(ctx?.openNetwork); // output of commands that touched the internet
+  return tool === "sandbox_web_search" || tool === "sandbox_browse" || tool === "http_request";
+}
+
 // Approval is needed for hard-to-undo Discord tools and for every http_request. Even a plain GET can carry
 // data out in its URL (everything the run has read from Discord or the web), so a person sees each URL first.
-export function requiresApproval(tool: string, _args?: Record<string, unknown>) {
-  return APPROVAL_TOOLS.has(tool as AgentToolName) || tool === "http_request";
+// The same reasoning covers the other two ways out: after the run has read untrusted content, opening a page in
+// the browser, or running a command that has open internet access, also waits for a person.
+export function requiresApproval(tool: string, _args?: Record<string, unknown>, ctx?: ApprovalContext) {
+  if (APPROVAL_TOOLS.has(tool as AgentToolName) || tool === "http_request") return true;
+  if (ctx?.tainted) {
+    if (tool === "sandbox_browse") return true;
+    if (tool === "sandbox_exec" && ctx.openNetwork) return true;
+  }
+  return false;
+}
+
+const PERMISSION_NAMES: [bigint, string][] = [
+  [0x8n, "Administrator"],
+  [0x20n, "Manage Server"],
+  [0x10n, "Manage Channels"],
+  [1n << 28n, "Manage Roles"],
+  [1n << 29n, "Manage Webhooks"],
+  [0x2n, "Kick Members"],
+  [0x4n, "Ban Members"],
+  [1n << 17n, "Mention Everyone"],
+  [1n << 40n, "Moderate Members"],
+];
+
+// A permission bitfield on its own says nothing to a person, so the card names the powerful bits it contains.
+function permissionNote(value: string): string {
+  if (!/^\d{1,20}$/.test(value)) return "";
+  const bits = BigInt(value);
+  const names = PERMISSION_NAMES.filter(([bit]) => (bits & bit) !== 0n).map(([, name]) => name);
+  return names.length ? ` [includes ${names.join(", ")}]` : "";
 }
 
 // What the approval card shows. Built from the real tool and arguments, never from the model's own wording
@@ -33,11 +77,36 @@ export function describeCall(call: AgentToolCall): string {
   const text = (key: string, max = 80) =>
     typeof args[key] === "string" || typeof args[key] === "number" ? String(args[key]).slice(0, max) : "";
   if (call.tool === "http_request") {
-    return `${(text("method", 10) || "GET").toUpperCase()} ${text("url", 200)}`.trim();
+    const parts = [`${(text("method", 10) || "GET").toUpperCase()} ${text("url", 200)}`.trim()];
+    // The URL is not the only thing that leaves: the body and headers are sent too, so they are shown as well.
+    const body = typeof args.body === "string" ? args.body : "";
+    if (body) parts.push(`body (${body.length} chars): ${JSON.stringify(body.slice(0, 300))}${body.length > 300 ? "…" : ""}`);
+    const headers = args.headers && typeof args.headers === "object" && !Array.isArray(args.headers) ? args.headers : null;
+    if (headers) {
+      const shown = Object.entries(headers as Record<string, unknown>)
+        .slice(0, 20)
+        .map(([name, value]) => `${name.slice(0, 60)}: ${typeof value === "string" ? value.slice(0, 80) : "?"}`);
+      if (shown.length) parts.push(`headers: ${shown.join("; ")}`);
+    }
+    return parts.join(" | ");
+  }
+  if (call.tool === "sandbox_exec") return `run command: ${JSON.stringify(text("command", 400))}`;
+  if (call.tool === "sandbox_browse") {
+    const instruction = text("instruction", 120);
+    return `open ${text("url", 200)}${instruction ? ` and ${JSON.stringify(instruction)}` : ""}`.trim();
   }
   const action = call.tool.replace(/^discord_/, "").replace(/_/g, " ");
-  const details = ["channel_id", "role_id", "user_id", "target_id", "name", "permissions", "reason"]
-    .map((key) => (text(key) ? `${key.replace(/_id$/, "")}: ${text(key)}` : ""))
+  const keys = [
+    "channel_id", "role_id", "user_id", "target_id", "target_type", "type", "name", "topic",
+    "permissions", "allow", "deny", "delete_message_seconds", "reason",
+  ];
+  const details = keys
+    .map((key) => {
+      const value = text(key);
+      if (!value) return "";
+      const note = key === "permissions" || key === "allow" || key === "deny" ? permissionNote(value) : "";
+      return `${key.replace(/_id$/, "")}: ${value}${note}`;
+    })
     .filter(Boolean);
   return details.length ? `${action} (${details.join(", ")})` : action;
 }
@@ -211,6 +280,10 @@ export function isPrivateIp(raw: string): boolean {
   if (isIP(ip) === 6) {
     if (ip === "::" || ip === "::1") return true;
     if (/^f[cd]/.test(ip) || /^fe[89ab]/.test(ip) || ip.startsWith("64:ff9b:")) return true; // unique-local, link-local, NAT64
+    // 6to4 (2002:AABB:CCDD::) and Teredo (2001:0::) wrap an IPv4 address; refuse them rather than unpack them.
+    if (/^2002:/.test(ip) || /^2001:0{0,4}:/.test(ip)) return true;
+    const compatible = /^::(\d+\.\d+\.\d+\.\d+)$/.exec(ip);
+    if (compatible) return isPrivateIp(compatible[1]);
     const mapped = /^::ffff:(.+)$/.exec(ip);
     if (mapped) {
       const rest = mapped[1];

@@ -1,18 +1,19 @@
-import { lookup } from "node:dns/promises";
-import { isIP } from "node:net";
+import { spawn } from "node:child_process";
 import Steel from "steel-sdk";
 import { execInRunBox } from "./box.ts";
 import {
   describeCall,
   integer,
-  isPrivateIp,
   optionalString,
   requiredString,
   requiresApproval,
+  taintsRun,
   validateDiscordArguments,
 } from "./tool-rules.ts";
+import { assertPublicTarget, headersForRedirect, safeRequest } from "./safe-http.ts";
+import { readResponseText } from "./net.ts";
 
-export { describeCall, requiresApproval };
+export { describeCall, requiresApproval, taintsRun };
 import { intFromEnv, type PlanKind } from "./tier.ts";
 import { SandboxGate } from "./sandbox-gate.ts";
 
@@ -172,7 +173,7 @@ async function runDiscordTool(call: AgentToolCall, guildId: string | null | unde
         : `Discord request failed: ${detail}`,
     };
   }
-  const text = await response.text();
+  const text = (await readResponseText(response, MAX_UPSTREAM_BODY)).text;
   if (!response.ok) {
     const uncertain = request.method !== "GET" && response.status >= 500;
     return {
@@ -248,7 +249,7 @@ async function runWebSearch(call: AgentToolCall): Promise<AgentToolResult> {
       signal: AbortSignal.timeout(20_000),
     });
     if (!res.ok) return { ok: false, output: `Web search failed (HTTP ${res.status})` };
-    const html = await res.text();
+    const html = (await readResponseText(res, MAX_UPSTREAM_BODY)).text;
 
     const results: SearchResult[] = [];
     const anchorRe = /<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g;
@@ -477,6 +478,8 @@ async function runBrowserTool(call: AgentToolCall, runId?: string, userId?: stri
       ),
     };
   } catch (error) {
+    // The session is gone, so the slot it held must be freed too or the next runs wait for the idle timer.
+    steelGate.release(runId);
     steelSessions.delete(runId);
     return { ok: false, output: clip(`Browser failed: ${String((error as Error)?.message ?? error)}`, 2000) };
   } finally {
@@ -484,23 +487,9 @@ async function runBrowserTool(call: AgentToolCall, runId?: string, userId?: stri
   }
 }
 
-// Hostnames/IPs the agent must never reach: loopback, link-local metadata,
-// and private ranges (SSRF guard for a tool that fetches arbitrary URLs).
-const BLOCKED_HOST = /^(localhost|.*\.localhost|.*\.local|.*\.internal|0\.0\.0\.0|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|\[?::1\]?)/i;
-
-// Refuses private/internal destinations, including public names that resolve to them.
-async function assertPublicUrl(url: URL) {
-  if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("Only http(s) URLs can be requested.");
-  const host = url.hostname.toLowerCase();
-  if (BLOCKED_HOST.test(host)) throw new Error("Requests to private or internal addresses are not allowed.");
-  const bare = host.replace(/^\[|\]$/g, "");
-  const addresses = isIP(bare) ? [bare] : (await lookup(bare, { all: true })).map((entry) => entry.address);
-  if (!addresses.length || addresses.some(isPrivateIp)) {
-    throw new Error("Requests to private or internal addresses are not allowed.");
-  }
-}
-
 const MAX_REDIRECTS = 5;
+const MAX_HTTP_BODY = 256 * 1024; // read at most this much of a response; the rest is never buffered
+const MAX_UPSTREAM_BODY = 512 * 1024; // same cap for Discord and search responses
 
 const HTTP_METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
 
@@ -516,7 +505,7 @@ async function runHttpTool(call: AgentToolCall): Promise<AgentToolResult> {
     return { ok: false, output: "Only http(s) URLs can be requested." };
   }
   try {
-    await assertPublicUrl(url);
+    assertPublicTarget(url);
   } catch (error) {
     return { ok: false, output: String((error as Error)?.message ?? error) };
   }
@@ -555,49 +544,43 @@ async function runHttpTool(call: AgentToolCall): Promise<AgentToolResult> {
   }
 
   try {
-    // Redirects are followed by hand so every hop is checked again; "follow" would let a public URL bounce
-    // the request to an internal address.
+    // Redirects are followed by hand so every hop is checked again, and the connection itself refuses private
+    // addresses (see safe-http.ts), so neither a redirect nor a DNS answer can lead the request inside.
     const signal = AbortSignal.timeout(20_000);
     let current = url;
     let currentMethod = method;
     let currentBody = bodyText;
     let currentHeaders = headers;
-    let res: Response;
-    for (let hop = 0; ; hop++) {
-      res = await fetch(current.toString(), {
-        method: currentMethod,
-        headers: currentHeaders,
-        ...(currentBody !== undefined ? { body: currentBody } : {}),
-        signal,
-        redirect: "manual",
-      });
-      const location = res.headers.get("location");
-      if (![301, 302, 303, 307, 308].includes(res.status) || !location) break;
+    let res = await safeRequest(current, { method: currentMethod, headers: currentHeaders, body: currentBody, signal, maxBytes: MAX_HTTP_BODY });
+    for (let hop = 0; [301, 302, 303, 307, 308].includes(res.status) && res.location; hop++) {
       if (hop >= MAX_REDIRECTS) throw new Error("Too many redirects.");
-      const next = new URL(location, current);
-      await assertPublicUrl(next);
-      if (next.origin !== current.origin) {
-        // Never carry credentials to another site.
-        currentHeaders = Object.fromEntries(
-          Object.entries(currentHeaders).filter(([name]) => !/^(authorization|cookie|proxy-authorization)$/i.test(name)),
-        );
+      const next = new URL(res.location, current);
+      assertPublicTarget(next);
+      const sameOrigin = next.origin === current.origin;
+      const switchesToGet = res.status === 303 || ((res.status === 301 || res.status === 302) && currentMethod === "POST");
+      // A person approved one destination. A body or a write must not be handed to a different site.
+      if (!sameOrigin && !switchesToGet && currentMethod !== "GET" && currentMethod !== "HEAD") {
+        return { ok: false, output: `The server redirected a ${currentMethod} request to ${next.origin}. It was not followed; ask for approval to call that address directly.` };
       }
-      if (res.status === 303 || ((res.status === 301 || res.status === 302) && currentMethod === "POST")) {
+      currentHeaders = headersForRedirect(currentHeaders, sameOrigin);
+      if (switchesToGet) {
         currentMethod = "GET";
         currentBody = undefined;
+        currentHeaders = Object.fromEntries(Object.entries(currentHeaders).filter(([name]) => name.toLowerCase() !== "content-type"));
       }
       current = next;
+      res = await safeRequest(current, { method: currentMethod, headers: currentHeaders, body: currentBody, signal, maxBytes: MAX_HTTP_BODY });
     }
-    const text = await res.text();
     return {
-      ok: res.ok,
+      ok: res.status >= 200 && res.status < 300,
       output: clip(
         JSON.stringify(
           {
             status: res.status,
             statusText: res.statusText,
-            contentType: res.headers.get("content-type") ?? "",
-            body: clip(text, 5500),
+            contentType: res.contentType,
+            body: clip(res.text, 5500),
+            ...(res.truncated ? { note: "The response was larger than the limit and was cut off." } : {}),
           },
           null,
           2,
@@ -609,6 +592,29 @@ async function runHttpTool(call: AgentToolCall): Promise<AgentToolResult> {
   }
 }
 
+// Parses a command with `bash -n` on this server, without running it: nothing executes, and no sandbox round
+// trip is spent on it. This is a syntax check only, not a safety check. It matches the shell the sandbox runs
+// (bash), so a command it accepts is parsed the same way there. When bash is not available the check is skipped.
+export function checkShellSyntax(command: string): Promise<{ ok: boolean; output: string }> {
+  return new Promise((resolve) => {
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn("bash", ["-n"], { stdio: ["pipe", "ignore", "pipe"], timeout: 5000 });
+    } catch {
+      resolve({ ok: true, output: "" });
+      return;
+    }
+    let stderr = "";
+    child.stderr?.on("data", (chunk: Buffer) => {
+      if (stderr.length < 2000) stderr += chunk.toString("utf8");
+    });
+    child.on("error", () => resolve({ ok: true, output: "" })); // no bash here: skip the check
+    child.on("close", (code) => resolve({ ok: code === 0 || code === null, output: stderr.trim() }));
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(command);
+  });
+}
+
 async function runExecTool(call: AgentToolCall, ctx?: AgentToolContext): Promise<AgentToolResult> {
   const runId = ctx?.runId;
   const free = ctx?.free ?? false;
@@ -617,21 +623,12 @@ async function runExecTool(call: AgentToolCall, ctx?: AgentToolContext): Promise
   const timeoutSeconds = free ? Math.min(requested, FREE_EXEC_TIMEOUT_SECONDS) : requested;
   if (!runId) return { ok: false, output: "Exec tool requires a run context." };
   try {
-    // Safety precheck: parse the command inside the run's sandbox without
-    // executing it (base64 avoids quoting issues). A malformed command fails
-    // fast with feedback instead of running something unintended.
-    const probe = `printf '%s' '${Buffer.from(command, "utf8").toString("base64")}' | base64 -d | bash -n`;
-    const check = await execInRunBox(
-      runId,
-      ctx?.userId ?? runId,
-      ctx?.plan ?? (free ? "free" : "trial"),
-      probe,
-      10_000,
-    );
+    // A malformed command fails fast with feedback instead of running half of it.
+    const check = await checkShellSyntax(command);
     if (!check.ok) {
       return {
         ok: false,
-        output: `Command failed a safety syntax check and was NOT executed:\n${clip(check.output, 1500)}\nFix the command and try again.`,
+        output: `Command failed a syntax check and was NOT executed:\n${clip(check.output, 1500)}\nFix the command and try again.`,
       };
     }
     return await execInRunBox(runId, ctx?.userId ?? runId, ctx?.plan ?? (free ? "free" : "trial"), command, timeoutSeconds * 1000);

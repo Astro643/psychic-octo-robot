@@ -12,8 +12,9 @@ import { modalGenerateJson, modalLlmEnabled } from "../lib/modal-llm.ts"
 import { fetchGuildEntities } from "../lib/fastlane.ts"
 import {
   consumeLinkCode,
-  countRecentRuns,
   createRun,
+  createRunWithinLimit,
+  decideRunApproval,
   deleteDiscordConnection,
   discordLinkFor,
   getRun,
@@ -22,7 +23,6 @@ import {
   peekLinkCode,
   requestRunCancel,
   saveDiscordConnection,
-  setRunApproval,
   type RunRow,
 } from "../lib/db.ts"
 import { resolveRunControl, startAgentRun } from "../lib/runner.ts"
@@ -254,22 +254,21 @@ export async function agentExecute(context: { request: Request }) {
       { status: 403 },
     )
   }
-  if (kind) {
-    try {
+  try {
+    if (kind) {
+      // The cap is checked and the run inserted under one lock, so parallel requests cannot all slip past it.
       const limit = dailyRunLimit(kind)
-      if ((await countRecentRuns(userId)) >= limit) {
+      const created = await createRunWithinLimit(runId, userId, "agent", plan.prompt, plan, limit)
+      if (!created) {
         const detail =
           kind === "free"
             ? `Free plan allows ${limit} agent runs per day. Try again tomorrow or upgrade to Trial.`
             : `The Trial allows ${limit} agent runs per day. Try again tomorrow.`
         return Response.json({ detail }, { status: 429 })
       }
-    } catch (error) {
-      console.error("run limit check failed:", error)
+    } else {
+      await createRun(runId, userId, "agent", plan.prompt, plan)
     }
-  }
-  try {
-    await createRun(runId, userId, "agent", plan.prompt, plan)
     startAgentRun(runId)
     return Response.json({ command_id: runId, status: "processing" })
   } catch (error) {
@@ -309,12 +308,11 @@ export async function approveRun(context: { request: Request; params: { id: stri
   const token = typeof body.approval_token === "string" ? body.approval_token : ""
   const approved = body.approved === true
   try {
-    const fresh = await getRun(run.id)
-    const approval = fresh?.approval as { token?: string; decision?: string } | null
-    if (!fresh || fresh.status !== "awaiting_approval" || !approval || approval.token !== token || approval.decision) {
+    // One statement checks that this exact approval is still waiting and undecided and records the decision, so
+    // a double click (approve then reject) cannot flip it.
+    if (!(await decideRunApproval(run.id, token, approved))) {
       return Response.json({ detail: "That approval request is no longer pending." }, { status: 409 })
     }
-    await setRunApproval(run.id, { ...(fresh.approval as object), decision: approved ? "approved" : "rejected" })
     resolveRunControl(run.id)
     return Response.json({ id: run.id, status: "processing" })
   } catch (error) {

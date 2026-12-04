@@ -271,11 +271,19 @@ export async function saveRunState(id: string, state: unknown) {
   await db.updateMany(runs, { state: asJson(state), updated_at: new Date() }, { where: { id } })
 }
 
+// A cancelled run stays cancelled: a late "completed", "failed" or "processing" write from the runner (it may be
+// mid-step when the person cancels) must not undo the cancel. Only another "cancelled" is allowed through.
 export async function setRunStatus(id: string, status: string, result?: unknown) {
   if (result === undefined) {
-    await db.updateMany(runs, { status, updated_at: new Date() }, { where: { id } })
+    await db.exec(sql`
+      UPDATE runs SET status = ${status}, updated_at = now()
+      WHERE id = ${id} AND (status <> 'cancelled' OR ${status} = 'cancelled')
+    `)
   } else {
-    await db.updateMany(runs, { status, result: asJson(result), updated_at: new Date() }, { where: { id } })
+    await db.exec(sql`
+      UPDATE runs SET status = ${status}, result = ${JSON.stringify(result)}::jsonb, updated_at = now()
+      WHERE id = ${id} AND (status <> 'cancelled' OR ${status} = 'cancelled')
+    `)
   }
 }
 
@@ -290,6 +298,42 @@ export async function requestRunCancel(id: string) {
     { where: and({ id }, inList(runs.status, ACTIVE_STATUSES)) },
   )
   return result.affectedRows > 0
+}
+
+// Records the person's decision on the pending approval in one statement, and only if that exact approval is still
+// waiting and undecided. Two quick clicks (approve, then reject) cannot both land and flip the decision.
+export async function decideRunApproval(id: string, token: string, approved: boolean) {
+  const rows = await select(sql`
+    UPDATE runs
+    SET approval = approval || jsonb_build_object('decision', ${approved ? "approved" : "rejected"}::text), updated_at = now()
+    WHERE id = ${id}
+      AND status = 'awaiting_approval'
+      AND approval ->> 'token' = ${token}
+      AND approval ->> 'decision' IS NULL
+    RETURNING id
+  `)
+  return rows.length > 0
+}
+
+// Creates a run unless the person already started `limit` runs in the last 24 hours. The count and the insert
+// happen under one per-person lock, so a burst of parallel requests cannot all pass the check.
+export async function createRunWithinLimit(
+  id: string,
+  userId: string,
+  kind: string,
+  prompt: string,
+  plan: unknown,
+  limit: number,
+): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    await tx.exec(sql`SELECT pg_advisory_xact_lock(hashtext(${"runs:" + userId}))`)
+    const counted = (await tx.exec(sql`
+      SELECT count(*)::int AS n FROM runs WHERE user_id = ${userId} AND created_at > now() - interval '24 hours'
+    `)) as { rows?: { n: number }[] }
+    if ((counted.rows?.[0]?.n ?? 0) >= limit) return false
+    await tx.create(runs, { id, user_id: userId, kind, prompt, plan: asJson(plan ?? null) })
+    return true
+  })
 }
 
 // ---- Discord server linking -------------------------------------------------------------------------------

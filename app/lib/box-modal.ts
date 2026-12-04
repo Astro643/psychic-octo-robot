@@ -53,19 +53,42 @@ export async function modalCreateSandbox(
   })
 }
 
+const MAX_STREAM_CHARS = 200_000 // per stream; a command that prints more is cut here instead of filling memory
+
+// Reads a process stream up to a cap. The rest is discarded as it arrives, so `yes` or a runaway log cannot
+// grow this process's memory while the command runs.
+async function readCapped(stream: ReadableStream<string>): Promise<string> {
+  const reader = stream.getReader()
+  let out = ""
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      // Once full, keep draining (and discarding) so the process is not blocked on a full pipe.
+      if (out.length < MAX_STREAM_CHARS) out += value.slice(0, MAX_STREAM_CHARS - out.length)
+    }
+  } catch {
+    // a broken stream ends the read; what arrived so far is still returned
+  } finally {
+    reader.releaseLock()
+  }
+  return out
+}
+
 export async function modalExec(
   sandbox: ModalSandbox,
   command: string,
   timeoutMs: number,
 ): Promise<{ ok: boolean; output: string }> {
-  const proc = await sandbox.exec(["/bin/sh", "-c", command], {
+  // bash, not sh: the image's /bin/sh is dash, and the syntax check that runs before this uses bash.
+  const proc = await sandbox.exec(["bash", "-c", command], {
     timeoutMs,
     stdout: "pipe",
     stderr: "pipe",
   })
   const [stdout, stderr, code] = await Promise.all([
-    proc.stdout.readText().catch(() => ""),
-    proc.stderr.readText().catch(() => ""),
+    readCapped(proc.stdout),
+    readCapped(proc.stderr),
     proc.wait().catch(() => -1),
   ])
   return {

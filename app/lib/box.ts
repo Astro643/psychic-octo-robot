@@ -12,7 +12,8 @@ import { sandboxSecondsPerDay, type PlanKind } from "./tier.ts"
 
 const STEP_TIMEOUT_MS = 120_000
 const BOX_KEY = (runId: string) => `box:${runId}`
-const BOX_NAME = (runId: string) => `run-${runId.slice(0, 8)}`
+// The whole run id: a short prefix could collide with another run's sandbox and attach to it.
+const BOX_NAME = (runId: string) => `run-${runId}`
 
 export interface BoxRunResult {
   ok: boolean

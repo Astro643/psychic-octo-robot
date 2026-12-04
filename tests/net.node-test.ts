@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { afterEach, describe, it, mock } from "node:test"
 
-import { clientIp, isCrossSiteWrite, readLimitedText, windowLimiter } from "../app/lib/net.ts"
+import { clientIp, isCrossSiteWrite, readLimitedText, readResponseText, windowLimiter } from "../app/lib/net.ts"
 
 const req = (headers: Record<string, string> = {}, init: RequestInit = {}, url = "https://app.test/") =>
   new Request(url, { headers, ...init })
@@ -132,10 +132,50 @@ describe("isCrossSiteWrite", () => {
     assert.equal(post("/api/controller/chat", { origin: "https://fwd.example", "x-forwarded-host": "fwd.example" }), false)
   })
 
+  it("covers the native form posts as well as the Console API", () => {
+    for (const path of ["/login", "/signup", "/plan", "/logout", "/forgot", "/verify"]) {
+      assert.equal(post(path, { origin: "https://evil.test" }), true, path)
+      assert.equal(post(path, { origin: "https://app.test" }), false, path)
+    }
+  })
+
   it("never blocks reads, and leaves other routes to their own checks", () => {
     const get = new Request("https://app.test/api/controller/discord", { headers: { origin: "https://evil.test" } })
     assert.equal(isCrossSiteWrite(get, "/api/controller/discord"), false)
     assert.equal(post("/api/discord/interactions", { origin: "https://discord.com" }), false)
     assert.equal(post("/api/auth/sign-in/email", { origin: "https://evil.test" }), false)
+  })
+})
+
+describe("windowLimiter under key flooding", () => {
+  it("drops only the oldest key when full, so one person's history survives other people's keys", () => {
+    const limiter = windowLimiter(60_000, 3)
+    limiter.hit("victim")
+    limiter.hit("a")
+    limiter.hit("b")
+    limiter.hit("c") // full: evicts "victim", the oldest, and nothing else
+    assert.equal(limiter.count("a"), 1)
+    assert.equal(limiter.count("b"), 1)
+    assert.equal(limiter.count("c"), 1)
+  })
+})
+
+describe("readResponseText", () => {
+  it("returns a small body whole", async () => {
+    assert.deepEqual(await readResponseText(new Response("hello"), 100), { text: "hello", truncated: false })
+  })
+  it("stops at the cap instead of buffering everything", async () => {
+    let pulled = 0
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 1
+        controller.enqueue(new TextEncoder().encode("x".repeat(1000)))
+        if (pulled > 10_000) controller.close()
+      },
+    })
+    const out = await readResponseText(new Response(body), 2500)
+    assert.equal(out.truncated, true)
+    assert.equal(out.text.length, 2500)
+    assert.ok(pulled < 100, `read ${pulled} chunks of a body it should have abandoned`)
   })
 })
