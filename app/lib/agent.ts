@@ -171,7 +171,18 @@ async function trySpecialist<T>(
     }
   };
   try {
-    const parsed = parse(await specialistGenerateJson<unknown>(prompt, system));
+    const raw = await specialistGenerateJson<unknown>(prompt, system);
+    // The specialist is trained to answer {"type":"defer"} outside its
+    // domain — a clean handoff to the main model, not a failure.
+    if (
+      raw && typeof raw === "object" && !Array.isArray(raw) &&
+      (raw as { type?: unknown }).type === "defer"
+    ) {
+      specialistFailures = 0;
+      specialistRetryAt = 0;
+      return null;
+    }
+    const parsed = parse(raw);
     if (parsed) {
       specialistFailures = 0;
       specialistRetryAt = 0;
