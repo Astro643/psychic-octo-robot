@@ -47,10 +47,8 @@ Single Remix 3.3.0 app: marketing site + Console overlay + agent backend
   executes agent runs (multi-turn tool loop from `app/lib/agent.ts` +
   `app/lib/agent-tools.ts`, max 12 steps). Runs live in the `runs` table;
   state/steps/pending approvals persist in `state`/`approval` jsonb, so
-  `resumeRuns()` at boot continues interrupted work (leftover `plan`-kind runs from
-  the retired shell-plan path are closed as failed). Destructive Discord tools and
-  non-GET `http_request` calls pause for approval (`awaiting_approval` +
-  `approval_token`).
+  `resumeRuns()` at boot continues interrupted work. Destructive Discord tools and every
+  `http_request` pause for approval (`awaiting_approval`, the pending approval and its token live in the `approval` jsonb).
 - Storage: Prisma Postgres via `remix/data-table` (`createPostgresDatabase(pool)`, table definitions in
   `app/data/tables.ts`) on one `pg` Pool shared with Better Auth and sized by `DB_POOL_MAX`; the pooled host is PgBouncer
   in transaction mode. Raw `sql` stays where the builder does not reach (`now()` arithmetic, `ON CONFLICT`, `DELETE ...
@@ -144,7 +142,6 @@ not query the database because Prisma Postgres bills per query).
 
 ## Future work (noted, not built)
 - Announcements section SHIPPED at `/announcements` (`app/pages/announcements.tsx`); homepage badge now reads "Live | Announcements". A blog section was considered and dropped.
-- Still open: "closed beta" wording in `app/pages/about.tsx` ("What's next") and `app/pages/terms.tsx`.
 
 ## Security and run-state rules (keep these true)
 - A run saves `state.current` ("chosen" before approval, "running" once its tool starts) together with the queue it

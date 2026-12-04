@@ -223,13 +223,6 @@ async function runAgent(runId: string) {
   } else if (state.current?.phase === "chosen") {
     state.queue.unshift(state.current.call) // handled again below; its approval (if any) is still on the run row
     state.current = undefined
-  } else if ((run.approval as ApprovalInfo | null)?.call) {
-    // A run saved by an earlier version: its waiting call was never removed from the queue. Take it out so it
-    // is not asked about or run twice.
-    const waiting = (run.approval as ApprovalInfo).call
-    const at = state.queue.findIndex((queued) => sameCall(queued, waiting))
-    if (at >= 0) state.queue.splice(at, 1)
-    state.queue.unshift(waiting)
   }
   await saveRunState(runId, state)
 
@@ -318,22 +311,11 @@ async function runAgent(runId: string) {
   }
 }
 
-// Runs once at server boot: anything still in flight rejoins the pipeline.
-// Agent runs resume from their persisted message/step state, including a
-// pending approval wait. Runs created by the retired shell-plan path ("plan"
-// kind) can no longer execute, so they are closed out instead of left hanging.
+// Runs once at server boot: anything still in flight rejoins the pipeline. Agent runs resume from their persisted
+// message/step state, including a pending approval wait.
 export async function resumeRuns() {
   try {
-    const runs = await listResumableRuns()
-    for (const run of runs) {
-      if (run.kind === "plan") {
-        await finishRun(run.id, "failed", {
-          error: "This request type is no longer supported. Please run it again.",
-        }).catch(() => {})
-      } else {
-        startAgentRun(run.id)
-      }
-    }
+    for (const run of await listResumableRuns()) startAgentRun(run.id)
   } catch (error) {
     console.error("run recovery failed:", error)
   }

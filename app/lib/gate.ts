@@ -82,11 +82,3 @@ export function discordScore(text: string): number | null {
     return null;
   }
 }
-
-// True when the prompt looks like a Discord-server task. Returns true on any
-// internal error so a broken gate degrades to "try the specialist" (which
-// itself falls back to the main model) rather than skipping it silently.
-export function isDiscordPrompt(text: string): boolean {
-  const score = discordScore(text);
-  return score === null ? true : score > 0;
-}

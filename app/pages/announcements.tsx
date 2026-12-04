@@ -1,5 +1,5 @@
 import type { PageMeta } from "../lib/page.ts"
-import { Layout, PREFETCH } from "../ui/chrome.tsx"
+import { Layout } from "../ui/chrome.tsx"
 
 export const meta: PageMeta = {
   title: "Announcements · Controller",
@@ -21,8 +21,8 @@ export function AnnouncementsPage() {
         </h2>
         <p class="updated">December 2026</p>
         <p>
-          Controller is out of closed beta. The agent pipeline is now: a deterministic fast lane for everyday Discord
-          actions, a Discord specialist model for server work, and a general model for everything else — all self-hosted.
+          The agent pipeline: a deterministic fast lane for everyday Discord actions, a Discord specialist model for
+          server work, and a general model for everything else — all self-hosted.
         </p>
 
         <h2>

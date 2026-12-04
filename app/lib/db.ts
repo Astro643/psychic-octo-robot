@@ -49,7 +49,6 @@ const DDL = [
     )
   `,
   `CREATE INDEX IF NOT EXISTS runs_user_status ON runs (user_id, status)`,
-  `ALTER TABLE runs ADD COLUMN IF NOT EXISTS approval jsonb`,
   `    CREATE TABLE IF NOT EXISTS "user" (
       id text PRIMARY KEY,
       name text NOT NULL,
@@ -57,13 +56,12 @@ const DDL = [
       "emailVerified" boolean NOT NULL DEFAULT false,
       image text,
       plan text,
+      "trialUsed" boolean NOT NULL DEFAULT false,
+      "trialEndsAt" timestamptz,
       "createdAt" timestamptz NOT NULL DEFAULT now(),
       "updatedAt" timestamptz NOT NULL DEFAULT now()
     )
   `,
-  `ALTER TABLE "user" ADD COLUMN IF NOT EXISTS plan text`,
-  `ALTER TABLE "user" ADD COLUMN IF NOT EXISTS "trialUsed" boolean NOT NULL DEFAULT false`,
-  `ALTER TABLE "user" ADD COLUMN IF NOT EXISTS "trialEndsAt" timestamptz`,
   `    CREATE TABLE IF NOT EXISTS "session" (
       id text PRIMARY KEY,
       "expiresAt" timestamptz NOT NULL,
@@ -195,14 +193,6 @@ export async function expireTrials() {
     UPDATE "user" SET plan = NULL, "updatedAt" = now()
     WHERE plan = 'trial' AND "trialEndsAt" IS NOT NULL AND "trialEndsAt" < now()
   `)
-}
-
-export async function countRecentRuns(userId: string) {
-  const rows = await select<{ n: number }>(sql`
-    SELECT count(*)::int AS n FROM runs
-    WHERE user_id = ${userId} AND created_at > now() - interval '24 hours'
-  `)
-  return rows[0]?.n ?? 0
 }
 
 /**
