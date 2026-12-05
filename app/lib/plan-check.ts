@@ -43,6 +43,84 @@ export function unknownReferenceMessage(problems: UnknownReference[]): string {
   )
 }
 
+// ---- Name → ID resolution -----------------------------------------------------------------------------------
+//
+// Plans can come from the on-device model, which has never seen the server: it can only write the names the
+// person used ("#general", "admin", "@spammer"). Before a run starts, every Discord ID argument that is not
+// already a snowflake is matched against the live server — exact name only, never a guess. Anything that does
+// not match exactly one channel, role or member becomes a question instead of a mid-run failure.
+
+const SNOWFLAKE = /^\d{17,20}$/
+
+export interface UnresolvedReference {
+  step: number
+  tool: string
+  arg: string
+  value: string
+}
+
+type IdKind = "channel" | "role" | "user"
+
+function lookupId(kind: IdKind, raw: string, entities: GuildEntities): string | null {
+  const wanted = raw.trim().replace(/^#/, "").replace(/^@/, "").toLowerCase()
+  if (!wanted) return null
+  const lists =
+    kind === "channel" ? [entities.channels] : kind === "role" ? [entities.roles] : [entities.members, entities.bans]
+  for (const list of lists) {
+    const exact = list.filter((e) => e.name.toLowerCase() === wanted)
+    if (exact.length === 1) return exact[0].id
+    if (exact.length > 1) return null // ambiguous — never guess which one was meant
+  }
+  return null
+}
+
+const ID_ARGS: Record<string, IdKind> = {
+  channel_id: "channel",
+  role_id: "role",
+  user_id: "user",
+}
+
+export function resolvePlanReferences(
+  steps: AgentToolCall[],
+  entities: GuildEntities,
+): { steps: AgentToolCall[]; unresolved: UnresolvedReference[] } {
+  const unresolved: UnresolvedReference[] = []
+  const resolved = steps.map((step, index) => {
+    if (!step.tool.startsWith("discord_")) return step
+    const args = { ...(step.arguments ?? {}) } as Record<string, unknown>
+    let changed = false
+    const fix = (arg: string, kind: IdKind) => {
+      const value = args[arg]
+      if (typeof value !== "string" || !value.trim() || SNOWFLAKE.test(value.trim())) return
+      const id = lookupId(kind, value, entities)
+      if (id) {
+        args[arg] = id
+        changed = true
+      } else {
+        unresolved.push({ step: index + 1, tool: step.tool, arg, value: value.slice(0, 60) })
+      }
+    }
+    for (const [arg, kind] of Object.entries(ID_ARGS)) {
+      if (arg in args) fix(arg, kind)
+    }
+    if ("target_id" in args) {
+      fix("target_id", args.target_type === "role" ? "role" : "user")
+    }
+    return changed ? { ...step, arguments: args } : step
+  })
+  return { steps: resolved, unresolved }
+}
+
+export function unresolvedReferenceMessage(problems: UnresolvedReference[]): string {
+  const lines = problems
+    .slice(0, 4)
+    .map((p) => `step ${p.step} (${p.tool}) — "${p.value}" does not match exactly one channel, role or member`)
+  const memberNote = problems.some((p) => p.arg === "user_id" || p.arg === "target_id")
+    ? " Only the first 100 members are known — for anyone else, paste their user ID (Discord: right-click → Copy User ID)."
+    : ""
+  return `I couldn't match these names on your server: ${lines.join("; ")}.${memberNote}`
+}
+
 // id -> readable name, for approval cards.
 export function nameMap(entities: GuildEntities): Record<string, string> {
   const names: Record<string, string> = {}

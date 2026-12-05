@@ -1,7 +1,7 @@
 import * as assert from "remix/assert"
 import { describe, it } from "remix/test"
 
-import { acceptableLocalReply } from "../app/ui/local-chat.ts"
+import { acceptableLocalReply, parseLocalPlan } from "../app/ui/local-chat.ts"
 
 describe("acceptableLocalReply", () => {
   it("accepts normal short chat replies", () => {
@@ -29,5 +29,50 @@ describe("acceptableLocalReply", () => {
   it("rejects repetition loops", () => {
     const loop = Array.from({ length: 8 }, () => "the quick brown fox jumps").join(" ")
     assert.equal(acceptableLocalReply(loop), false)
+  })
+})
+
+describe("parseLocalPlan", () => {
+  it("parses a plan with valid steps", () => {
+    const plan = parseLocalPlan(
+      '{"type":"plan","summary":"Post a welcome","steps":[{"tool":"discord_send_message","label":"Say hi","arguments":{"channel_id":"#general","content":"hi"}}]}',
+    )
+    assert.equal(plan?.type, "plan")
+    if (plan?.type === "plan") {
+      assert.equal(plan.summary, "Post a welcome")
+      assert.equal(plan.steps.length, 1)
+      assert.equal(plan.steps[0].tool, "discord_send_message")
+      assert.equal(plan.steps[0].arguments.channel_id, "#general")
+    }
+  })
+
+  it("parses a chat answer", () => {
+    assert.deepEqual(parseLocalPlan('{"type":"answer","answer":"hey! what can i do?"}'), {
+      type: "answer",
+      answer: "hey! what can i do?",
+    })
+  })
+
+  it("extracts the JSON object from fences and stray prose", () => {
+    const plan = parseLocalPlan('Here is the plan:\n```json\n{"type":"answer","answer":"ok"}\n```\nDone.')
+    assert.equal(plan?.type, "answer")
+  })
+
+  it("rejects unknown tools, empty steps and malformed calls", () => {
+    assert.equal(parseLocalPlan("not json at all"), null)
+    assert.equal(parseLocalPlan("{}"), null)
+    assert.equal(parseLocalPlan('{"type":"plan","summary":"x","steps":[]}'), null)
+    assert.equal(
+      parseLocalPlan('{"type":"plan","summary":"x","steps":[{"tool":"rm_rf","label":"x","arguments":{}}]}'),
+      null,
+    )
+    assert.equal(
+      parseLocalPlan('{"type":"plan","summary":"x","steps":[{"tool":"discord_send_message","label":"","arguments":{}}]}'),
+      null,
+    )
+    assert.equal(
+      parseLocalPlan('{"type":"plan","summary":"x","steps":[{"tool":"discord_send_message","label":"x"}]}'),
+      null,
+    )
   })
 })

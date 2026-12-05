@@ -2,7 +2,7 @@ import * as assert from "remix/assert"
 import { describe, it } from "remix/test"
 
 import { fastLanePlan, hasConjunction, maskQuotes, splitClauses, type GuildEntities } from "../app/lib/fastlane.ts"
-import { findUnknownReferences, nameMap, unknownReferenceMessage } from "../app/lib/plan-check.ts"
+import { findUnknownReferences, nameMap, resolvePlanReferences, unknownReferenceMessage, unresolvedReferenceMessage } from "../app/lib/plan-check.ts"
 import { analyzePrompt, coachPrompt, EXAMPLE_PROMPTS } from "../app/lib/prompt-coach.ts"
 import { describeCall } from "../app/lib/tool-rules.ts"
 import type { AgentToolCall } from "../app/lib/agent-tools.ts"
@@ -119,6 +119,60 @@ describe("plan validation against the server", () => {
   })
   it("leaves member IDs to Discord, since only some members are known", () => {
     assert.deepEqual(findUnknownReferences([call("discord_kick_member", { user_id: "999999999999999999" })], entities), [])
+  })
+})
+
+describe("name → ID resolution for on-device plans", () => {
+  it("resolves channel, role and member names to real IDs", () => {
+    const { steps: resolved, unresolved } = resolvePlanReferences(
+      [
+        call("discord_send_message", { channel_id: "#general", content: "hi" }),
+        call("discord_add_member_role", { user_id: "@alice", role_id: "mods" }),
+      ],
+      entities,
+    )
+    assert.deepEqual(unresolved, [])
+    assert.equal(resolved[0].arguments.channel_id, "111111111111111111")
+    assert.equal(resolved[1].arguments.user_id, "333333333333333332")
+    assert.equal(resolved[1].arguments.role_id, "222222222222222221")
+  })
+  it("keeps snowflakes and non-Discord steps untouched", () => {
+    const { steps: resolved, unresolved } = resolvePlanReferences(
+      [call("discord_read_messages", { channel_id: "111111111111111112" }), call("sandbox_exec", { command: "ls" })],
+      entities,
+    )
+    assert.deepEqual(unresolved, [])
+    assert.equal(resolved[0].arguments.channel_id, "111111111111111112")
+    assert.equal(resolved[1].arguments.command, "ls")
+  })
+  it("reports names that match nothing instead of guessing", () => {
+    const { unresolved } = resolvePlanReferences(
+      [
+        call("discord_send_message", { channel_id: "#nowhere", content: "x" }),
+        call("discord_kick_member", { user_id: "mallory" }),
+      ],
+      entities,
+    )
+    assert.equal(unresolved.length, 2)
+    const message = unresolvedReferenceMessage(unresolved)
+    assert.ok(message.includes("#nowhere"))
+    assert.ok(message.includes("mallory"))
+  })
+  it("finds a banned user through the bans list for unban", () => {
+    const { steps: resolved, unresolved } = resolvePlanReferences(
+      [call("discord_unban_member", { user_id: "spammer" })],
+      entities,
+    )
+    assert.deepEqual(unresolved, [])
+    assert.equal(resolved[0].arguments.user_id, "444444444444444441")
+  })
+  it("resolves a role used as a permission overwrite target", () => {
+    const { steps: resolved, unresolved } = resolvePlanReferences(
+      [call("discord_set_channel_permission", { channel_id: "general", target_id: "mods", target_type: "role", allow: "0", deny: "0" })],
+      entities,
+    )
+    assert.deepEqual(unresolved, [])
+    assert.equal(resolved[0].arguments.target_id, "222222222222222221")
   })
 })
 

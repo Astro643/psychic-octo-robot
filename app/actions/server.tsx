@@ -27,6 +27,12 @@ import {
 } from "../lib/db.ts"
 import { resolveRunControl, startAgentRun } from "../lib/runner.ts"
 import { chatReply } from "../lib/replies.ts"
+import {
+  findUnknownReferences,
+  unknownReferenceMessage,
+  resolvePlanReferences,
+  unresolvedReferenceMessage,
+} from "../lib/plan-check.ts"
 import { toRunSummary } from "../lib/frames.ts"
 import type { RunSummary, SystemStatus } from "../lib/frames.ts"
 
@@ -255,11 +261,32 @@ export async function agentExecute(context: { request: Request }) {
       { status: 403 },
     )
   }
+
+  // Plans can come from the on-device model, which has never seen the server: its Discord arguments are the
+  // names the person typed ("#general", "@spammer"). Resolve them against the live guild and reject anything
+  // that matches nothing before a run starts, so a bad reference becomes a question, not a mid-run failure.
+  let checkedPlan = plan
+  if (plan.steps.some((step) => step.tool.startsWith("discord_"))) {
+    const guildId = (await discordLinkFor(userId).catch(() => null))?.guild_id ?? null
+    const entities = guildId ? await fetchGuildEntities(guildId).catch(() => null) : null
+    if (entities) {
+      const resolved = resolvePlanReferences(plan.steps, entities)
+      if (resolved.unresolved.length) {
+        return Response.json({ detail: unresolvedReferenceMessage(resolved.unresolved) }, { status: 422 })
+      }
+      const unknown = findUnknownReferences(resolved.steps, entities)
+      if (unknown.length) {
+        return Response.json({ detail: unknownReferenceMessage(unknown) }, { status: 422 })
+      }
+      checkedPlan = { ...plan, steps: resolved.steps }
+    }
+  }
+
   try {
     if (kind) {
       // The cap is checked and the run inserted under one lock, so parallel requests cannot all slip past it.
       const limit = dailyRunLimit(kind)
-      const created = await createRunWithinLimit(runId, userId, "agent", plan.prompt, plan, limit)
+      const created = await createRunWithinLimit(runId, userId, "agent", checkedPlan.prompt, checkedPlan, limit)
       if (!created) {
         const detail =
           kind === "free"
@@ -268,7 +295,7 @@ export async function agentExecute(context: { request: Request }) {
         return Response.json({ detail }, { status: 429 })
       }
     } else {
-      await createRun(runId, userId, "agent", plan.prompt, plan)
+      await createRun(runId, userId, "agent", checkedPlan.prompt, checkedPlan)
     }
     startAgentRun(runId)
     return Response.json({ command_id: runId, status: "processing" })

@@ -3,7 +3,7 @@ import type { Handle } from "remix/component"
 
 import { api, reason, store } from "./client.ts"
 import { chatReply } from "../lib/replies.ts"
-import { localChatReply, warmLocalChat } from "./local-chat.ts"
+import { localChatReply, localPlanReply, warmLocalChat } from "./local-chat.ts"
 
 const LABELS: Record<string, string> = {
   awaiting_approval: "Approval required",
@@ -625,6 +625,48 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
     }
   }
 
+  // Context the on-device planner needs: whether Discord is linked and which plan the person is on.
+  const localPlanContext = () => ({
+    discord: discord.connected ? `connected (${discord.guild?.name ?? "Discord server"})` : "not connected",
+    discordConnected: discord.connected,
+    plan: (userPlan === "free" ? "free" : "full") as "free" | "full",
+  })
+
+  // A plan the on-device model wrote becomes the same preview card the server endpoint produces; the
+  // server re-validates every step and resolves Discord names to IDs before the run starts.
+  const localPreview = (summary: string, steps: { tool: string; label: string; arguments: Record<string, unknown> }[], prompt: string): PreviewData => ({
+    complete: true,
+    summary,
+    agent_plan: { type: "plan", prompt, summary, steps },
+    answered_by: "this device",
+  })
+
+  // Task tab submit: the on-device planner gets first shot — free and no server round-trip. Its plan or
+  // clarifying answer becomes the preview card directly; anything it can't handle falls through to the
+  // server preview (fastlane → model) exactly as before.
+  const taskPreview = async (text: string) => {
+    busy = true
+    say("Planning…")
+    refresh()
+    const local = await localPlanReply(text, [], localPlanContext())
+    if (!local) {
+      busy = false
+      previewGoal(text, "task")
+      return
+    }
+    busy = false
+    if (local.type === "plan") {
+      preview = localPreview(local.summary, local.steps, text)
+    } else {
+      preview = { incomplete: true, question: local.answer }
+    }
+    previewPrompt = text
+    previewOrigin = "task"
+    say("")
+    refresh()
+    focusInput()
+  }
+
   const sendChat = async (text: string) => {
     const history = messages.slice(-8).map(({ role, text: t }) => ({ role, text: t }))
     messages = [...messages, { role: "user" as const, text }].slice(-MAX_CHAT_ITEMS)
@@ -647,8 +689,25 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
           return
         }
       }
-      // Tier 2: the local browser model — casual chat the templates can't predict. Only when it is fully
-      // loaded and returns a sane reply; everything else falls through to the server model.
+      // Tier 2: the on-device model — it answers casual chat AND writes task plans the server runs after
+      // approval. A plan becomes the same card the server preview produces; its chat answers pass the same
+      // sanity filter. Anything it can't handle falls through to the chat model, then the server.
+      const localPlan = await localPlanReply(text, history, localPlanContext())
+      if (localPlan?.type === "plan") {
+        if (preview) {
+          pushAssistant("There's already a task waiting in the Task tab. Run or cancel it, then ask me again.")
+        } else {
+          preview = localPreview(localPlan.summary, localPlan.steps, text)
+          previewPrompt = text
+          previewOrigin = "chat"
+          pushAssistant(localPlan.summary)
+        }
+        return
+      }
+      if (localPlan?.type === "answer") {
+        pushAssistant(localPlan.answer)
+        return
+      }
       const local = await localChatReply(text, history)
       if (local) {
         pushAssistant(local)
@@ -692,7 +751,7 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
     if (mode === "chat") {
       if (!chatBusy) sendChat(text)
     } else if (!busy && !preview) {
-      previewGoal(text, "task")
+      void taskPreview(text)
     }
   }
 
