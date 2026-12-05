@@ -633,11 +633,23 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
   })
 
   // A plan the on-device model wrote becomes the same preview card the server endpoint produces; the
-  // server re-validates every step and resolves Discord names to IDs before the run starts.
-  const localPreview = (summary: string, steps: { tool: string; label: string; arguments: Record<string, unknown> }[], prompt: string): PreviewData => ({
+  // server re-validates every step, resolves Discord names to IDs and honours the plan's own
+  // answer/todos/scratchpad before the run starts.
+  const localPreview = (
+    plan: { summary: string; steps: { tool: string; label: string; arguments: Record<string, unknown> }[]; answer?: string; todos?: unknown; scratchpad?: string },
+    prompt: string,
+  ): PreviewData => ({
     complete: true,
-    summary,
-    agent_plan: { type: "plan", prompt, summary, steps },
+    summary: plan.summary,
+    agent_plan: {
+      type: "plan",
+      prompt,
+      summary: plan.summary,
+      steps: plan.steps,
+      ...(plan.answer ? { answer: plan.answer } : {}),
+      ...(plan.todos ? { todos: plan.todos } : {}),
+      ...(plan.scratchpad ? { scratchpad: plan.scratchpad } : {}),
+    },
     answered_by: "this device",
   })
 
@@ -656,7 +668,7 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
     }
     busy = false
     if (local.type === "plan") {
-      preview = localPreview(local.summary, local.steps, text)
+      preview = localPreview(local, text)
     } else {
       preview = { incomplete: true, question: local.answer }
     }
@@ -697,7 +709,7 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
         if (preview) {
           pushAssistant("There's already a task waiting in the Task tab. Run or cancel it, then ask me again.")
         } else {
-          preview = localPreview(localPlan.summary, localPlan.steps, text)
+          preview = localPreview(localPlan, text)
           previewPrompt = text
           previewOrigin = "chat"
           pushAssistant(localPlan.summary)

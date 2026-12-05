@@ -75,4 +75,29 @@ describe("parseLocalPlan", () => {
       null,
     )
   })
+
+  it("carries answer, todos and scratchpad on a self-contained plan", () => {
+    const plan = parseLocalPlan(
+      '{"type":"plan","summary":"Ban the spammer","answer":"banned @spammer","todos":{"done":[],"remaining":["ban"],"blocked":[]},"scratchpad":"spammer = @spammer","steps":[{"tool":"discord_ban_member","label":"Ban","arguments":{"user_id":"@spammer"}}]}',
+    )
+    assert.equal(plan?.type, "plan")
+    if (plan?.type === "plan") {
+      assert.equal(plan.answer, "banned @spammer")
+      assert.deepEqual(plan.todos, { done: [], remaining: ["ban"], blocked: [] })
+      assert.equal(plan.scratchpad, "spammer = @spammer")
+    }
+  })
+
+  it("drops malformed memory fields but keeps the plan", () => {
+    const plan = parseLocalPlan(
+      '{"type":"plan","summary":"x","answer":"' + "y".repeat(2000) + '","todos":"junk","scratchpad":42,"steps":[{"tool":"discord_list_channels","label":"List","arguments":{}}]}',
+    )
+    assert.equal(plan?.type, "plan")
+    if (plan?.type === "plan") {
+      assert.equal(plan.answer, undefined)
+      assert.equal(plan.todos, undefined)
+      assert.equal(plan.scratchpad, undefined)
+      assert.equal(plan.steps.length, 1)
+    }
+  })
 })

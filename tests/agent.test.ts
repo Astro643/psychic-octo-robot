@@ -1,7 +1,7 @@
 import * as assert from "remix/assert"
 import { describe, it } from "remix/test"
 
-import { parseAgentTurn, type AgentTodos } from "../app/lib/agent.ts"
+import { parseAgentPlanInput, parseAgentTurn, type AgentTodos } from "../app/lib/agent.ts"
 
 const TOOL_CALL = { tool: "discord_list_channels", label: "List channels", arguments: {} }
 
@@ -97,5 +97,39 @@ describe("parseAgentTurn memory fields", () => {
     assert.equal(parseAgentTurn({ type: "tool", todos: { done: ["x"], remaining: [], blocked: [] } }), null)
     assert.equal(parseAgentTurn({ type: "final", todos: { done: ["x"], remaining: [], blocked: [] } }), null)
     assert.equal(parseAgentTurn(null), null)
+  })
+})
+
+describe("parseAgentPlanInput memory fields", () => {
+  const PLAN = {
+    type: "plan",
+    prompt: "post a welcome",
+    summary: "Post a welcome",
+    steps: [{ tool: "discord_send_message", label: "Say hi", arguments: { channel_id: "general", content: "hi" } }],
+  }
+
+  it("accepts a self-contained plan with answer, todos and scratchpad", () => {
+    const plan = parseAgentPlanInput({
+      ...PLAN,
+      answer: "posted the welcome in #general",
+      todos: { done: [], remaining: ["post welcome"], blocked: [] },
+      scratchpad: "general = #general",
+    })
+    assert.equal(plan?.answer, "posted the welcome in #general")
+    assert.deepEqual(plan?.todos, { done: [], remaining: ["post welcome"], blocked: [] })
+    assert.equal(plan?.scratchpad, "general = #general")
+  })
+
+  it("leaves the memory fields undefined when absent or malformed", () => {
+    const plan = parseAgentPlanInput({ ...PLAN, todos: "junk", scratchpad: 7, answer: "   " })
+    assert.equal(plan?.todos, undefined)
+    assert.equal(plan?.scratchpad, undefined)
+    assert.equal(plan?.answer, undefined)
+  })
+
+  it("still requires a prompt and valid steps", () => {
+    assert.equal(parseAgentPlanInput({ ...PLAN, prompt: "" }), null)
+    assert.equal(parseAgentPlanInput({ ...PLAN, steps: [] }), null)
+    assert.equal(parseAgentPlanInput({ ...PLAN, steps: [{ tool: "bogus", label: "x", arguments: {} }] }), null)
   })
 })

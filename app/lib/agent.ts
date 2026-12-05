@@ -20,6 +20,12 @@ export interface AgentPlan {
   prompt: string;
   summary: string;
   steps: AgentToolCall[];
+  // Optional self-contained finish: when every step succeeds, the runner uses this as the run's answer
+  // without asking the model for another turn. Any failed step falls back to the normal turn loop.
+  answer?: string;
+  // Optional working memory seeded into the run (same shapes the turn loop rewrites each turn).
+  todos?: AgentTodos;
+  scratchpad?: string;
   // Internal routing metadata for trajectory logs — never shown to users.
   route?: AgentRoute;
   intent?: string;
@@ -86,6 +92,7 @@ function parseAgentPlan(input: unknown): AgentPlan | { type: "answer"; answer: s
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
   const value = input as {
     type?: unknown; prompt?: unknown; summary?: unknown; steps?: unknown; answer?: unknown;
+    todos?: unknown; scratchpad?: unknown;
     route?: unknown; intent?: unknown; intentConfidence?: unknown;
   };
   if (value.type === "answer" && typeof value.answer === "string" && value.answer.trim()) {
@@ -103,11 +110,15 @@ function parseAgentPlan(input: unknown): AgentPlan | { type: "answer"; answer: s
   }
   const steps = value.steps.map(parseAgentToolCall);
   if (steps.some((step) => !step)) return null;
+  const answer = typeof value.answer === "string" && value.answer.trim() ? value.answer.trim().slice(0, 2000) : undefined;
   return {
     type: "plan",
     prompt: typeof value.prompt === "string" ? value.prompt : "",
     summary: value.summary.trim(),
     steps: steps as AgentToolCall[],
+    answer,
+    todos: parseTodoList(value.todos),
+    scratchpad: parseScratchpad(value.scratchpad),
     route: typeof value.route === "string" ? (value.route as AgentRoute) : undefined,
     intent: typeof value.intent === "string" ? value.intent : undefined,
     intentConfidence: typeof value.intentConfidence === "number" ? value.intentConfidence : undefined,

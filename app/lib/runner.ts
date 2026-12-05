@@ -87,8 +87,8 @@ function initialAgentState(run: RunRow, plan: AgentPlan): AgentState {
     answer: prior?.answer,
     tainted: prior?.tainted === true,
     current: prior?.current,
-    todos: prior?.todos ?? seedTodos(plan),
-    scratchpad: prior?.scratchpad,
+    todos: prior?.todos ?? plan.todos ?? seedTodos(plan),
+    scratchpad: prior?.scratchpad ?? plan.scratchpad,
     criticRetries: prior?.criticRetries,
   }
 }
@@ -318,6 +318,14 @@ async function runAgent(runId: string) {
 
       let call = state.queue.shift() ?? null
       if (!call) {
+        // A self-contained plan (e.g. written on-device) can carry its own closing answer. Use it only when
+        // every step succeeded — the answer was written before execution, so a failed step means the model
+        // must look at what actually happened instead of repeating a claim that may be false.
+        if (plan.answer && state.steps.every((step) => step.ok)) {
+          state.answer = plan.answer
+          await saveRunState(runId, state)
+          break
+        }
         // Long runs outgrow the context window with stale tool dumps; clip old exchanges before asking
         // the model for its next move. Todos and scratchpad carry the durable facts across the cut.
         const compacted = compactMessages(state.messages)
@@ -402,6 +410,12 @@ async function runAgent(runId: string) {
       } else {
         await runCall(call)
       }
+    }
+
+    // A plan that used its whole step budget never re-entered the loop, so apply its own answer here too —
+    // still only when every step succeeded.
+    if (!state.answer && plan.answer && state.steps.every((step) => step.ok)) {
+      state.answer = plan.answer
     }
 
     if (!state.answer && state.steps.length >= MAX_AGENT_TURNS) {

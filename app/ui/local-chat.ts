@@ -89,6 +89,8 @@ ${PLAN_TOOL_GUIDE}
 
 Rules:
 - For a task needing tools, return {"type":"plan","summary":string,"steps":[{"tool":string,"label":string,"arguments":object}]}. At most ${PLAN_MAX_STEPS} steps; prefer the fewest that do the job. Steps run in order and CANNOT see each other's results, so every step must be fully specified upfront — use the names the user gave for channels, roles and members.
+- Every plan also carries "todos" ({"done":[],"remaining":[step labels],"blocked":[]}) and "scratchpad" (a short note of resolved names or facts worth remembering, "" if none).
+- When the plan fully covers the request, also write "answer": a short past-tense summary of what it did (e.g. "posted the welcome message in #general"). The run then finishes with zero server-model calls. Omit "answer" when the task needs discovery first (finding an ID or member you cannot resolve) — the server model continues from the step results instead.
 - For channel_id, role_id, user_id and target_id arguments, use the exact name or mention the user wrote ("#general", "general", "Admin", "@spammer") or a Discord ID if they pasted one. Never invent IDs.
 - For questions, greetings, small talk or anything unclear, return {"type":"answer","answer":string} — a short casual reply, lowercase-ish, no markdown. If the request is vague, the answer is one short clarifying question.
 - If the request needs Discord and no server is connected, return an answer telling them to open the Task tab, run /link in their server and enter the code.
@@ -107,9 +109,22 @@ export interface LocalPlanStep {
   arguments: Record<string, unknown>;
 }
 
+export interface LocalPlanTodos {
+  done: string[];
+  remaining: string[];
+  blocked: string[];
+}
+
 export type LocalPlan =
   | { type: "answer"; answer: string }
-  | { type: "plan"; summary: string; steps: LocalPlanStep[] };
+  | {
+      type: "plan";
+      summary: string;
+      steps: LocalPlanStep[];
+      answer?: string;
+      todos?: LocalPlanTodos;
+      scratchpad?: string;
+    };
 
 // Pulls the first JSON object out of a model response — the model sometimes adds fences or a stray word.
 function extractJson(text: string): unknown {
@@ -125,6 +140,22 @@ function extractJson(text: string): unknown {
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === "object" && !Array.isArray(v);
+
+// Light local validation for the optional memory fields — the server re-validates the full shapes
+// (parseTodoList/parseScratchpad in agent.ts) before the run starts, so this only keeps junk out of the plan.
+function parseLocalTodos(value: unknown): LocalPlanTodos | undefined {
+  if (!isPlainObject(value)) return undefined;
+  const list = (raw: unknown) =>
+    Array.isArray(raw)
+      ? raw.filter((item): item is string => typeof item === "string" && item.trim().length > 0).map((s) => s.trim().slice(0, 200)).slice(0, 20)
+      : [];
+  const todos = { done: list(value.done), remaining: list(value.remaining), blocked: list(value.blocked) };
+  return todos.done.length || todos.remaining.length || todos.blocked.length ? todos : undefined;
+}
+
+function parseLocalScratchpad(value: unknown): string | undefined {
+  return typeof value === "string" ? value.trim().slice(0, 2000) : undefined;
+}
 
 // Validates raw model output into a LocalPlan, or null. Exported for tests — the server re-validates
 // every step again before anything runs, so this only needs to be strict enough to keep junk out of the UI.
@@ -157,7 +188,18 @@ export function parseLocalPlan(text: string): LocalPlan | null {
     }
     steps.push({ tool: raw.tool, label: raw.label.trim(), arguments: raw.arguments });
   }
-  return { type: "plan", summary: value.summary.trim(), steps };
+  const answer =
+    typeof value.answer === "string" && value.answer.trim() && value.answer.length <= 1500
+      ? value.answer.trim()
+      : undefined;
+  return {
+    type: "plan",
+    summary: value.summary.trim(),
+    steps,
+    answer,
+    todos: parseLocalTodos(value.todos),
+    scratchpad: parseLocalScratchpad(value.scratchpad),
+  };
 }
 
 export type LocalChatState = "off" | "loading" | "ready" | "failed";
