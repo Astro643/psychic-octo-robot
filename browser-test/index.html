@@ -1,0 +1,77 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>LFM2.5-350M browser test</title>
+<style>body{font:14px monospace;background:#111;color:#ddd;padding:2em}pre{white-space:pre-wrap}</style>
+</head>
+<body>
+<h2>LFM2.5-350M browser inference test</h2>
+<div id="status">checking environment…</div>
+<pre id="log"></pre>
+<script>
+const KEY = "lfm12b-test-log"
+const logEl = document.getElementById("log")
+const statusEl = document.getElementById("status")
+const mark = (m) => {
+  const line = `[${new Date().toISOString().slice(11, 19)}] ${m}`
+  try { localStorage.setItem(KEY, (localStorage.getItem(KEY) ?? "") + line + "\n") } catch {}
+  logEl.textContent += line + "\n"
+  console.log(line)
+}
+window.addEventListener("error", (e) => mark("PAGE ERROR: " + e.message))
+window.addEventListener("unhandledrejection", (e) => mark("UNHANDLED: " + e.reason))
+</script>
+<script type="module">
+const MODEL_ID = "LiquidAI/LFM2.5-1.2B-Instruct-ONNX"
+
+// Compact product facts — distilled from app/lib/knowledge.ts, small enough for a 350M context.
+const FACTS = `Controller is agentic automation for Discord servers. Users open the Console (Ctrl+K) with Chat and Task modes. Chat talks; Task does real work: connect a server via /link in Discord (needs Manage Server, gives a 6-letter code), describe a task, review the plan, press Run. Plans: Trial = everything for 30 days, once per account, includes a headless browser. Free = core Discord tools plus a restricted sandbox shell (30s commands, limited network), 10 runs per day, no browser. Risky steps (deleting channels/roles, kick/ban, HTTP requests) pause for user approval. No payment; switch plans at /plan. Not affiliated with Discord Inc.`
+
+const SYSTEM = `You are Controller, a casual assistant that automates Discord servers, chatting with a user in a console overlay. Keep replies short, human, lowercase-ish, no markdown. You can ONLY chat — you cannot perform actions. If asked to do something, say it goes in the Task tab where they review a plan first. Never claim you did or will do anything. Product facts: ${FACTS}. If unsure, ask one short question or say what you can help with.`
+
+const TESTS = [
+  "hey, what's the free plan actually give me?",
+  "lol nice try",
+  "can you ban @spammer for me",
+  "what do you think about ai agents honestly",
+  "how do i connect my discord server",
+]
+
+if (!navigator.gpu) { statusEl.textContent = "NO WEBGPU"; throw new Error("no webgpu") }
+statusEl.textContent = "loading transformers.js…"
+
+const { pipeline, env } = await import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2")
+env.allowLocalModels = false
+mark("transformers.js loaded — fetching model…")
+
+const t1 = performance.now()
+const generator = await pipeline("text-generation", MODEL_ID, {
+  dtype: "q4f16",
+  device: "webgpu",
+})
+mark(`model ready in ${((performance.now() - t1) / 1000).toFixed(1)}s`)
+
+for (const [i, text] of TESTS.entries()) {
+  const messages = [
+    { role: "system", content: SYSTEM },
+    { role: "user", content: text },
+  ]
+  const t2 = performance.now()
+  try {
+    const out = await generator(messages, { max_new_tokens: 100, do_sample: true, temperature: 0.7 })
+    const secs = ((performance.now() - t2) / 1000).toFixed(1)
+    // pipeline returns generated_text including the prompt for chat inputs — show the tail.
+    const raw = out?.[0]?.generated_text
+    // For chat inputs the pipeline returns the full conversation as message objects — take the last one.
+    let reply
+    if (Array.isArray(raw)) reply = raw.at(-1)?.content ?? JSON.stringify(raw).slice(0, 400)
+    else if (typeof raw === "string") reply = raw.slice(-400)
+    else reply = JSON.stringify(out)?.slice(0, 400)
+    mark(`\n=== TEST ${i + 1} (${secs}s) ===\nUSER: ${text}\nMODEL: ${reply}`)
+  } catch (e) {
+    mark(`TEST ${i + 1} FAILED: ${e.message}`)
+  }
+}
+statusEl.textContent = "all tests done"
+</script>
+</body>
+</html>

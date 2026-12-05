@@ -37,7 +37,7 @@ export function SettingsPage(handle: Handle<SettingsPageProps>) {
               {` · ${p.plan === "trial" ? "Trial" : "Free"} plan · `}
               <a href="/plan">{"change plan"}</a>
               {" · "}
-              <a href="/welcome">{"setup guide"}</a>
+              <a href="/welcome">{"replay onboarding"}</a>
             </p>
           </section>
 
@@ -101,7 +101,7 @@ export function SettingsPage(handle: Handle<SettingsPageProps>) {
             </form>
           </section>
 
-          <form method="post" action="/logout" class="dash-out">
+          <form method="post" action="/logout" class="account-out">
             <SubmitButton buttonClass="btn btn-sm" label="Sign out" pendingLabel="Signing out…" />
           </form>
         </div>

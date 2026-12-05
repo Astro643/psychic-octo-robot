@@ -4,8 +4,11 @@ import type { Handle } from "remix/component"
 import { api, reason, store } from "./client.ts"
 import { chatReply } from "../lib/replies.ts"
 import { localChatReply, localPlanReply, warmLocalChat } from "./local-chat.ts"
+import { CONSOLE_PATH } from "./paths.ts"
 
 const LABELS: Record<string, string> = {
+  processing: "Running",
+  running: "Running",
   awaiting_approval: "Approval required",
   cancelled: "Cancelled",
   completed: "Completed",
@@ -155,6 +158,7 @@ const paletteStyle = css({
     padding: "6px 8px",
     cursor: "pointer",
   },
+  "& a.cp-esc": { textDecoration: "none" },
   "& .cp-esc:hover": { color: "var(--ink)", background: "#F5F5F5" },
   "& .cp-hint": { flex: "none", margin: 0, padding: 0, fontSize: "13px", color: "var(--muted)", maxHeight: 0, overflow: "hidden" },
   "& .cp-hint.on": { padding: "10px 24px", maxHeight: "80px", borderBottom: "1px solid var(--border-soft)" },
@@ -405,12 +409,6 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
   let linking = false
   const cancelling = new Set<string>()
   const polledAt = new Map<string, number>()
-  // The dashboard's "Recent runs" frame is a separate server-rendered region; ask it to fetch fresh HTML whenever a
-  // run starts or changes status. A page without that frame has nothing mounted under the name, so this does nothing.
-  const reloadRuns = () => {
-    handle.frames.get("recent-runs")?.reload().catch(() => {})
-  }
-
   const refresh = () => handle.update()
   const draft = () => (mode === "chat" ? chatDraft : taskDraft)
   // The task input and the code input replace each other, so a saved reference can be a removed node.
@@ -492,7 +490,7 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
         // Only a definitive "no session" response redirects; errors fall through
         // and the API's own 401 handling takes over.
         if (data === null) {
-          window.location.assign("/login?next=" + encodeURIComponent("/dashboard"))
+          window.location.assign("/login?next=" + encodeURIComponent(CONSOLE_PATH))
           return
         }
         isOpen = true
@@ -607,7 +605,6 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
         { id, prompt, ts: Date.now(), status: r.data.status || "processing", note: "" },
       ].slice(-MAX_ITEMS)
       save()
-      reloadRuns()
       if (fromChat) pushAssistant("Started. Progress and approvals are in the Task tab.", true)
       else setDraft("")
       say(fromChat ? "" : "Request started.")
@@ -688,6 +685,13 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
     chatBusy = true
     refresh()
     scrollDown()
+    // A message that never got an answer goes back into the box, so it can be sent again without retyping.
+    const unsend = () => {
+      messages = messages.slice(0, -1)
+      saveChat()
+      chatDraft = text
+      if (mode === "chat" && input?.isConnected) input.value = text
+    }
     try {
       // Tier 1: the deterministic template layer, same one the server runs first — instant and free.
       // It needs the live Discord/plan context, so it only answers once both are known.
@@ -732,6 +736,7 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
       })
       if (!r.ok || !r.data.reply) {
         say(reason(r, "Could not get a reply."), true)
+        unsend()
       } else if (r.data.task) {
         // The chat never runs anything itself: a task goes to the Task tab as a plan the person reviews and runs.
         if (preview) {
@@ -746,6 +751,7 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
       }
     } catch {
       networkError()
+      if (!handle.signal.aborted) unsend()
     } finally {
       chatBusy = false
       if (!handle.signal.aborted) {
@@ -903,7 +909,6 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
                 approval,
                 approvalPending: false,
               })
-              if (r.data.status !== item.status) reloadRuns()
             }
           } catch {}
         }),
@@ -983,8 +988,8 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
 
     poll()
 
-    // /dashboard is the console's home: open the overlay right away.
-    if (window.location.pathname === "/dashboard") open()
+    // Arriving at the Console's address (after signing in or finishing the walkthrough) opens it right away.
+    if (new URLSearchParams(window.location.search).has("console")) open()
   })
 
   const rows = () =>
@@ -1000,12 +1005,10 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
           {item.note ? <div class="cp-note">{item.note}</div> : null}
         </div>
         <div class="cp-side">
-          {item.status !== "processing" && item.status !== "running" ? (
-            <span class={"badge s-" + item.status}>
-              <i />
-              {LABELS[item.status] || item.status}
-            </span>
-          ) : null}
+          <span class={"badge s-" + (item.status === "running" ? "processing" : item.status)}>
+            <i />
+            {LABELS[item.status] || item.status}
+          </span>
           {item.status === "processing" || item.status === "awaiting_approval" ? (
             <button
               class="op-cancel"
@@ -1077,6 +1080,29 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
     )
   }
 
+  // Starting points for an empty list. Picking one only fills the box; nothing is sent until the person sends it.
+  const emptyView = (title: string, ideas: string[]) => (
+    <div class="cp-empty">
+      <p class="cp-empty-title">{title}</p>
+      <div class="cp-ideas">
+        {ideas.map((idea) => (
+          <button
+            key={idea}
+            class="cp-idea"
+            type="button"
+            mix={on("click", () => {
+              setDraft(idea)
+              refresh()
+              focusInput()
+            })}
+          >
+            {idea}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+
   const chatView = () =>
     messages.length || chatBusy || (preview && previewOrigin === "chat") ? (
       <div class="cp-chat">
@@ -1099,7 +1125,11 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
         {chatBusy ? <div class="cp-msg bot typing">…</div> : null}
       </div>
     ) : (
-      <p class="cp-empty">Chat with Controller.</p>
+      emptyView("What should we do in your server?", [
+        "What can you do?",
+        "List the channels in my server",
+        "Create a text channel called news",
+      ])
     )
 
   const connectView = () => (
@@ -1200,7 +1230,12 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
             {rows()}
           </>
         ) : (
-          <p class="cp-empty">No tasks yet.</p>
+          // Before a server is linked there is nothing a suggestion could act on.
+          discord.connected ? (
+            emptyView("No tasks yet. Try one of these.", ["List the channels in my server", "Create a text channel called news"])
+          ) : (
+            <p class="cp-empty">No tasks yet.</p>
+          )
         )}
       </>
     )
@@ -1254,9 +1289,14 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
                   {needsAttention && mode !== "task" ? <i class="cp-dot" aria-label="Needs attention" /> : null}
                 </button>
               </div>
-              <button class="cp-esc" type="button" aria-label="Close console" title="Close (Esc)" mix={on("click", close)}>
-                Esc
-              </button>
+              <div class="cp-keys">
+                <a class="cp-esc" href="/settings" mix={on("click", close)}>
+                  Settings
+                </a>
+                <button class="cp-esc" type="button" aria-label="Close console" title="Close (Esc)" mix={on("click", close)}>
+                  Esc
+                </button>
+              </div>
             </div>
             {showInput ? (
               <form

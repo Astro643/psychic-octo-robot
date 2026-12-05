@@ -19,18 +19,17 @@ Single Remix 3.3.0 app: marketing site + Console overlay + agent backend
   submit button, and `nav-progress.tsx` (mounted in `Layout`) shows a top progress bar for any link, form or Back/Forward
   navigation. Both degrade to plain buttons/no bar without scripts.
   Frames (`<Frame>`, Remix 3.3): the footer's system status is a lazy, named frame (`/frames/status`, memoized 60s because
-  each DB probe is billed); the dashboard's "Recent runs" is a named frame (`/frames/runs`) that the Console reloads
-  through `handle.frames.get("recent-runs")?.reload()` when a run starts or changes, that a GET form refreshes with
-  `data-rmx-target`/`data-rmx-src`, and that `refresh-frame.tsx` follows via its `reloadStart` event. `doc-spy.tsx` keeps
+  each DB probe is billed). `doc-spy.tsx` keeps
   the docs `#section` in the URL with `updateUrl()`. `app/actions/public/entry.ts` passes `run()` a `resolveFrame` built on
   `defaultResolveFrame`: Back/Forward to public pages reads the HTTP cache (`force-cache`, which is what lets Safari restore
   the scroll position) and page navigations cross-fade with a view transition. Only the pages in `PUBLIC_PAGES` may be
   replayed from cache; anything that depends on the signed-in user must not be added there.
   Console opens via `[data-open-console]` links or ⌘K;
-  `/dashboard` requires a session with `user.plan` and auto-opens it.
+  There is no dashboard page: `CONSOLE_PATH` (`/?console=1`, `ui/paths.ts`) is the home page with the Console
+  opened over it, and the `home` action requires a session, plan, verified email and finished onboarding for it.
 - Auth: Better Auth (`app/lib/auth.ts`) — email+password, Postgres via the shared `pg`
   Pool (`pool` in `app/lib/db.ts`), `dash()` infra plugin for analytics. Email verification is sent after
-  plan selection (Maileroo, `app/lib/mail.ts`) and enforced on dashboard + API.
+  plan selection (Maileroo, `app/lib/mail.ts`) and enforced on the Console address + API.
   `MAILEROO_API_KEY`/`MAILEROO_FROM` are required: `server.ts` calls `assertMailConfigured()` and crashes at startup without them; `/forgot` + `/reset-password`
   handle password resets via emailed links. Signup is rate-limited to 3/IP/24h
   (`signup_attempts` table; only an HMAC of the IP is stored and rows are purged after 24h). Login/signup/plan/verify/forgot are native form
@@ -121,7 +120,7 @@ not query the database because Prisma Postgres bills per query).
 
 ## Tests
 - `npm test` runs `remix test --type server` over `tests/**/*.test.ts` (`remix/test` + `remix/assert`), then Node's built-in runner over
-  `tests/**/*.node-test.ts`: those five files lean on `node:test`'s global `mock` and fake timers and have not been ported. No database, no network.
+  `tests/**/*.node-test.ts`: those four files lean on `node:test`'s global `mock` and fake timers and have not been ported. No database, no network.
   CI (`.github/workflows/ci.yml`) runs `typecheck` and `test` on every push.
 - They cover the security-critical pure logic: approval rules and approval-card text, Discord tool → API request
   building (and that IDs can't alter the path), private-address blocking, Discord signature checks and the `/link`
@@ -159,15 +158,13 @@ not query the database because Prisma Postgres bills per query).
 - Form posts (`/login`, `/plan`, ...) get the same Origin check as the Console API; login failures, password-reset
   and verification emails are throttled in `controller.tsx` (Better Auth's own limiter does not see these calls).
 
-## Onboarding, coach and data controls
-- `/welcome` (`pages/welcome.tsx`): new accounts are redirected here from `/dashboard` until `user."onboardedAt"` is
-  set ("Finish setup" and "Skip for now" both set it). It is server-rendered with plain forms: the checklist is live,
-  the link-code form posts to `/welcome/link` (same `linkServerWithCode` as the Console API), and the prompt coach is
-  a GET form (`?draft=`), so it needs no client script. Flash messages are short codes in the URL (`?n=linked`),
-  never text.
-- `lib/prompt-coach.ts`: `analyzePrompt` is a pure wording check; `coachPrompt` adds the intent reading and, when the
-  instant lane can handle the draft, the exact steps it would run. It never executes anything. Add a rule there, with
-  a test in `tests/onboarding.test.ts`, when a wording mistake keeps causing bad runs.
+## Onboarding and data controls
+- `/welcome` (`pages/welcome.tsx`): new accounts are redirected here from the Console address until
+  `user."onboardedAt"` is set ("Open the Console" and "Skip setup" both set it). It has no site chrome, only the
+  interactive steps: one card at a time on a dimmed screen with a black instruction box (`ui/tour.tsx` +
+  `ui/tour-engine.ts`; steps and wording are `data-tour-*` attributes). The practice run and wording quiz are
+  client-only and never call the server; linking posts to `/welcome/link`. Without scripts every card is listed.
+  Progress is kept in `sessionStorage`. Flash messages are short codes in the URL (`?n=linked`), never text.
 - `/settings`: export (`/settings/export`), disconnect server, delete run history, delete account (password + typing
   DELETE; shares the login throttle). All deletion goes through `lib/account-data.ts`, which cancels running runs and
   shuts down their sandbox first. `deleteAccountData` is one transaction; sessions and login accounts cascade from the

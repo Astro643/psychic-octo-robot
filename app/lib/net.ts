@@ -1,5 +1,7 @@
 // Request helpers shared by the API handlers.
 
+import { CONSOLE_PATH } from "../ui/paths.ts"
+
 // The address of the person making the request. X-Forwarded-For is only partly trustworthy: a client can put
 // anything at the front of it, and each proxy appends the address it saw at the end. So the first entry must
 // never be used for rate limits. Cloudflare (which fronts Render) overwrites its own header, so that wins;
@@ -102,7 +104,7 @@ export function isCrossSiteWrite(request: Request, pathname: string) {
 
 // A same-site path to send someone to after login, or the fallback. Browsers read a backslash as a slash, so
 // "/\\evil.com" would otherwise act like "//evil.com" and leave the site; control characters are refused too.
-export function safeNextPath(raw: unknown, fallback = "/dashboard"): string {
+export function safeNextPath(raw: unknown, fallback = CONSOLE_PATH): string {
   if (typeof raw !== "string" || raw.length > 2000) return fallback
   if (!raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) return fallback
   if (/[\u0000-\u001f\u007f]/.test(raw)) return fallback

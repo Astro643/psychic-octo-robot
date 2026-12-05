@@ -1,10 +1,8 @@
 import type { Handle } from "remix/component"
 
-import type { CoachResult } from "../lib/prompt-coach.ts"
-import { EXAMPLE_PROMPTS, MAX_COACH_CHARS } from "../lib/prompt-coach.ts"
 import type { PageMeta } from "../lib/page.ts"
-import { Layout } from "../ui/chrome.tsx"
 import { SubmitButton } from "../ui/submit-button.tsx"
+import { Tour } from "../ui/tour.tsx"
 
 export const meta: PageMeta = {
   title: "Welcome · Controller",
@@ -14,109 +12,143 @@ export const meta: PageMeta = {
 
 export interface WelcomePageProps {
   email: string
-  plan: "trial" | "free"
-  trialEndsAt?: string | null
-  needsVerification: boolean
   guildName: string | null
   discordConfigured: boolean
   inviteUrl: string | null
-  runCount: number
-  runsPerDay: number
-  sandboxMinutes: number
   onboarded: boolean
-  draft: string
-  coach: CoachResult | null
   notice?: string
   error?: string
 }
 
-function Check(handle: Handle<{ done: boolean; label: string; detail?: string; href?: string }>) {
-  return () => {
-    const { done, label, detail, href } = handle.props
-    return (
-      <li class={done ? "wl-item wl-done" : "wl-item"}>
-        <span class="wl-mark" aria-hidden="true">{done ? "✓" : "○"}</span>
-        <span>
-          {href && !done ? <a href={href}>{label}</a> : label}
-          {detail ? <span class="wl-detail">{` — ${detail}`}</span> : null}
-        </span>
-      </li>
-    )
-  }
-}
+const QUIZ = [
+  {
+    id: "name",
+    goal: "You want a channel for news.",
+    weak: "make a channel for news",
+    strong: "Create a text channel called news",
+    why: "It says what to call the channel, and which type.",
+    flip: false,
+  },
+  {
+    id: "message",
+    goal: "You want to announce that you're live.",
+    weak: "tell everyone we're live",
+    strong: "Send “We're live!” to #announcements",
+    why: "It quotes the exact message and names the channel.",
+    flip: true,
+  },
+  {
+    id: "target",
+    goal: "You want an old channel gone.",
+    weak: "clean up the old stuff",
+    strong: "Delete the channel old-news",
+    why: "It names the exact thing. Vague cleanups are refused or left to the AI to guess.",
+    flip: false,
+  },
+]
 
 export function WelcomePage(handle: Handle<WelcomePageProps>) {
   return () => {
     const p = handle.props
-    const planName = p.plan === "trial" ? "Trial" : "Free"
     return (
-      <Layout>
-        <div class="page welcome">
-          <h1>{"Welcome to Controller"}</h1>
-          <p class="lead">
-            {"Describe what you want done in your Discord server. Controller plans it, shows you the plan, asks before anything risky, and runs it while you watch. This guide takes about five minutes."}
-          </p>
-          {p.notice ? <p class="auth-ok">{p.notice}</p> : null}
-          {p.error ? <p class="auth-err">{p.error}</p> : null}
+      <>
+        <main class="ob" data-tour-root="" data-tour-user={p.email}>
+          <h1 class="sr-only">{"Welcome to Controller"}</h1>
 
-          <section class="wl-card" aria-labelledby="wl-checklist">
-            <h2 id="wl-checklist">{"Your setup"}</h2>
-            <ul class="wl-list">
-              <Check done label="Account created" detail={p.email} />
-              {p.needsVerification ? (
-                <Check done={false} label="Verify your email" href="/verify" />
-              ) : (
-                <Check done label="Email ready" />
-              )}
-              <Check
-                done
-                label={`${planName} plan`}
-                detail={p.plan === "trial" && p.trialEndsAt ? `ends ${new Date(p.trialEndsAt).toLocaleDateString()}` : undefined}
-              />
-              <Check
-                done={Boolean(p.guildName)}
-                label={p.guildName ? `Server connected: ${p.guildName}` : "Connect your Discord server"}
-                href="#connect"
-              />
-              <Check done={p.runCount > 0} label="Run your first request" href="#first" />
-            </ul>
-          </section>
-
-          <section class="wl-card" aria-labelledby="wl-how">
-            <h2 id="wl-how">{"1. How it works"}</h2>
-            <ol class="wl-steps">
-              <li>
-                <strong>{"You describe it."}</strong>
-                {" Plain language: “create a text channel called announcements”."}
-              </li>
-              <li>
-                <strong>{"You see the plan first."}</strong>
-                {" Nothing runs until you press Run."}
-              </li>
-              <li>
-                <strong>{"Risky steps ask again."}</strong>
-                {" Deleting, kicking, banning and permission changes pause with a card showing exactly what will happen."}
-              </li>
-              <li>
-                <strong>{"You watch it run."}</strong>
-                {" Every step and result is shown live, and you can cancel at any time."}
-              </li>
+          <div class="ob-frame">
+          <div class="ob-box">
+            <div class="ob-head">
+              <span class="ob-brand">{"Controller"}</span>
+              <span class="ob-count" data-ob="count" />
+            </div>
+            <div class="ob-bar"><i data-ob="bar" /></div>
+            <ol class="ob-steps">
+              {[
+                ["practice", "Practice run"],
+                ["connect", "Connect server"],
+                ["requests", "Clear requests"],
+                ["finish", "Open Console"],
+              ].map(([id, name]) => (
+                <li key={id} data-ob-step={id}>{name}</li>
+              ))}
             </ol>
-            <p class="wl-note">
-              {"Open the Console from anywhere with "}
-              <kbd>{"Ctrl"}</kbd>
-              {" + "}
-              <kbd>{"K"}</kbd>
-              {" (or "}
-              <kbd>{"⌘"}</kbd>
-              {" + "}
-              <kbd>{"K"}</kbd>
-              {")."}
-            </p>
-          </section>
+            <h2 class="ob-title" data-ob="title" tabindex={-1} />
+            <p class="ob-text" data-ob="text" />
+            <p class="ob-hint" data-ob="hint" aria-live="polite" />
+            <div class="ob-foot">
+              <button type="button" class="ob-btn" data-tour-act="back">{"Back"}</button>
+              <button type="button" class="ob-link" data-tour-act="skip">{"Skip this step"}</button>
+              <button type="button" class="ob-btn ob-btn-main" data-tour-act="next">{"Next"}</button>
+            </div>
+            {p.onboarded ? null : (
+              <button class="ob-link ob-exit" type="submit" form="ob-finish" name="action" value="skip">
+                {"Skip setup"}
+              </button>
+            )}
+          </div>
 
-          <section id="connect" class="wl-card" aria-labelledby="wl-connect">
-            <h2 id="wl-connect">{"2. Connect your server"}</h2>
+          <div class="ob-stage">
+            <section
+              class="ob-card"
+              aria-label="Practice run"
+              data-tour-step="practice"
+              data-tour-task="practice"
+              data-tour-title="Try a practice run"
+              data-tour-text="Press Run on the sample plan, then decide on the approval. Risky steps always ask first. This is pretend: nothing touches your server."
+            >
+            <div class="wl-practice">
+              <p class="wl-tag">{"Practice · nothing is run"}</p>
+              <p class="wl-bubble">{"Delete the channel old-news"}</p>
+              <div class="wl-panel" data-practice-panel="plan">
+                <p class="wl-panel-title">{"Plan"}</p>
+                <p><code>{"1. delete channel #old-news"}</code></p>
+                <div class="wl-actions">
+                  <button type="button" class="btn btn-sm btn-primary" data-practice-act="approval">{"Run"}</button>
+                  <button type="button" class="btn btn-sm" data-practice-act="cancelled">{"Cancel"}</button>
+                </div>
+              </div>
+              <div class="wl-panel wl-panel-ask" data-practice-panel="approval">
+                <p class="wl-panel-title">{"Approval needed"}</p>
+                <p>{"Deleting a channel is hard to undo, so Controller waits for you."}</p>
+                <p><code>{"delete channel #old-news"}</code></p>
+                <div class="wl-actions">
+                  <button type="button" class="btn btn-sm btn-primary" data-practice-act="approved">{"Approve"}</button>
+                  <button type="button" class="btn btn-sm" data-practice-act="rejected">{"Reject"}</button>
+                </div>
+              </div>
+              {[
+                { id: "approved", title: "Completed", text: "You approved, so the step ran. In a real server the channel would now be gone." },
+                { id: "rejected", title: "Rejected", text: "You said no, so the channel was not deleted. Reject anything you didn't ask for." },
+                { id: "cancelled", title: "Cancelled", text: "You cancelled at the plan, so nothing ran at all." },
+              ].map((end) => (
+                <div key={end.id} class="wl-panel" data-practice-panel={end.id}>
+                  <p class="wl-panel-title">{end.title}</p>
+                  <p>{end.text}</p>
+                  <div class="wl-actions">
+                    <button type="button" class="btn btn-sm" data-practice-act="plan">{"Try again"}</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+            </section>
+
+            <section
+              id="connect"
+              class="ob-card"
+              aria-label="Connect your server"
+              data-tour-step="connect"
+              data-tour-title={p.guildName ? "Your server is connected" : "Connect your server"}
+              data-tour-text={
+                p.guildName
+                  ? "Controller acts only on this server. On to the next step."
+                  : p.discordConfigured
+                    ? "Add the bot, type /link in your server, then paste the code here. You can also do this later."
+                    : "Linking isn't available here yet. You can carry on and connect later."
+              }
+              data-tour-next={p.guildName || !p.discordConfigured ? "Next" : "I'll do this later"}
+            >
+            {p.notice ? <p class="auth-ok" role="status">{p.notice}</p> : null}
+            {p.error ? <p class="auth-err" role="alert">{p.error}</p> : null}
             {p.guildName ? (
               <p class="auth-ok">{`Connected to ${p.guildName}. Controller only ever acts on this one server.`}</p>
             ) : !p.discordConfigured ? (
@@ -158,219 +190,62 @@ export function WelcomePage(handle: Handle<WelcomePageProps>) {
                 <li>{"Controller never pings @everyone, @here or roles in messages it sends."}</li>
               </ul>
             </details>
-          </section>
+            </section>
 
-          <section class="wl-card" aria-labelledby="wl-prompts">
-            <h2 id="wl-prompts">{"3. Writing requests that work"}</h2>
-            <p>
-              {"A good request has three parts: "}
-              <strong>{"an action"}</strong>
-              {", "}
-              <strong>{"a named target"}</strong>
-              {", and "}
-              <strong>{"any details"}</strong>
-              {" such as the exact text. The more exact it is, the faster and more predictable the result."}
-            </p>
-            <div class="wl-compare" role="table" aria-label="Weak and strong requests">
-              <div class="wl-row wl-head" role="row">
-                <span role="columnheader">{"Instead of"}</span>
-                <span role="columnheader">{"Write"}</span>
-                <span role="columnheader">{"Why"}</span>
-              </div>
-              <div class="wl-row" role="row">
-                <span role="cell">{"“make a channel for news”"}</span>
-                <span role="cell">{"“Create a text channel called news”"}</span>
-                <span role="cell">{"Say what to call it, and the type."}</span>
-              </div>
-              <div class="wl-row" role="row">
-                <span role="cell">{"“tell everyone we're live”"}</span>
-                <span role="cell">{"“Send “We're live!” to #announcements”"}</span>
-                <span role="cell">{"Quote the exact message and name the channel."}</span>
-              </div>
-              <div class="wl-row" role="row">
-                <span role="cell">{"“get rid of him”"}</span>
-                <span role="cell">{"“Kick @username”"}</span>
-                <span role="cell">{"Use the real name or an @mention, never “him” or “it”."}</span>
-              </div>
-              <div class="wl-row" role="row">
-                <span role="cell">{"“clean up the old stuff”"}</span>
-                <span role="cell">{"“Delete the channel old-news”"}</span>
-                <span role="cell">{"Name each thing. Vague cleanups are refused or sent to the AI to guess."}</span>
-              </div>
-            </div>
-            <ul class="wl-tips">
-              <li>
-                <strong>{"Several things at once?"}</strong>
-                {" Join them with “and” or “then”. They run in the order you wrote them (up to 12 steps)."}
-              </li>
-              <li>
-                <strong>{"Use names exactly as Discord shows them."}</strong>
-                {" Channels with #, people with @, or paste an ID."}
-              </li>
-              <li>
-                <strong>{"One goal per request."}</strong>
-                {" Split big jobs so each part can be checked and approved."}
-              </li>
-              <li>
-                <strong>{"Not sure what happened?"}</strong>
-                {" Ask: “List the channels in my server”. Looking things up never changes anything."}
-              </li>
-            </ul>
-          </section>
-
-          <section id="coach" class="wl-card" aria-labelledby="wl-coach">
-            <h2 id="wl-coach">{"4. Try the prompt coach"}</h2>
-            <p>
-              {"Type a request and press Check. The coach tells you how to improve it and shows what Controller would do with it. "}
-              <strong>{"Nothing is run."}</strong>
-            </p>
-            <form method="get" action="/welcome" class="wl-coach">
-              <label class="wl-label">
-                {"Your request"}
-                <textarea
-                  name="draft"
-                  rows={3}
-                  maxlength={MAX_COACH_CHARS * 2}
-                  placeholder="e.g. Create a text channel called announcements and send “Welcome!” to #announcements"
-                  defaultValue={p.draft}
-                />
-              </label>
-              <SubmitButton buttonClass="btn btn-sm" label="Check my request" pendingLabel="Checking…" />
-            </form>
-            {p.coach ? (
-              <div class="wl-result" aria-live="polite">
-                {p.coach.reading ? (
-                  <p class="wl-reading">
-                    {p.coach.reading.confident ? "Controller reads this as: " : "Controller isn't sure how to read this. "}
-                    {p.coach.reading.confident ? <strong>{p.coach.reading.label}</strong> : "It may ask a question or hand it to the AI model."}
-                  </p>
-                ) : null}
-                <ul class="wl-notes">
-                  {p.coach.notes.map((note) => (
-                    <li key={note.text} class={`wl-note-${note.level}`}>
-                      <span class="wl-badge">{note.level === "good" ? "Good" : note.level === "warn" ? "Fix" : "Tip"}</span>
-                      {note.text}
-                    </li>
-                  ))}
-                </ul>
-                {p.coach.instantPlan ? (
-                  <div class="wl-plan">
-                    <p class="wl-plan-title">{"It would do exactly this:"}</p>
-                    <ol>
-                      {p.coach.instantPlan.map((step, i) => (
-                        <li key={`${i}-${step}`}>
-                          <code>{step}</code>
-                        </li>
-                      ))}
-                    </ol>
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-            <h3 class="wl-sub">{"Requests to start with"}</h3>
-            <div class="wl-examples">
-              {EXAMPLE_PROMPTS.map((group) => (
-                <div key={group.group} class="wl-example-group">
-                  <p class="wl-example-title">{group.group}</p>
-                  <p class="wl-example-why">{group.why}</p>
-                  <ul>
-                    {group.prompts.map((example) => (
-                      <li key={example}>
-                        <a href={`/welcome?draft=${encodeURIComponent(example)}#coach`}>
-                          <code>{example}</code>
-                        </a>
-                      </li>
+            <section
+              class="ob-card"
+              aria-label="Writing requests"
+              data-tour-step="requests"
+              data-tour-task="quiz"
+              data-tour-title="Pick the clearer request"
+              data-tour-text="A good request has an action, a named target and any details. Choose the better one in each pair."
+            >
+            {QUIZ.map((q) => {
+              const options = [
+                { answer: "wrong", text: q.weak },
+                { answer: "right", text: q.strong },
+              ]
+              if (q.flip) options.reverse()
+              return (
+                <div key={q.id} class="wl-question" data-question={q.id} role="group" aria-label={q.goal}>
+                  <p class="wl-goal">{q.goal}</p>
+                  <div class="wl-options">
+                    {options.map((option) => (
+                      <button key={option.answer} type="button" class="wl-option" data-answer={option.answer}>
+                        {`“${option.text}”`}
+                      </button>
                     ))}
-                  </ul>
+                  </div>
+                  <p class="wl-why" role="status">{q.why}</p>
                 </div>
-              ))}
-            </div>
-          </section>
+              )
+            })}
+            </section>
 
-          <section class="wl-card" aria-labelledby="wl-safe">
-            <h2 id="wl-safe">{"5. Approvals and safety"}</h2>
-            <ul class="wl-tips">
-              <li>
-                <strong>{"It only touches the server you linked."}</strong>
-                {" Anything pointing elsewhere is refused."}
-              </li>
-              <li>
-                <strong>{"Hard-to-undo steps always ask."}</strong>
-                {" Deleting channels or roles, kicking, banning, unbanning, permission changes and every HTTP request wait for your Approve or Reject. The card shows real names, and the permissions being changed."}
-              </li>
-              <li>
-                <strong>{"Approvals wait for you."}</strong>
-                {" A pending approval stays for 24 hours, then the run ends."}
-              </li>
-              <li>
-                <strong>{"Read what you approve."}</strong>
-                {" Text the agent reads from Discord messages or web pages can try to steer it. If a card asks for something you didn't request, reject it."}
-              </li>
-              <li>
-                <strong>{"You can stop any run."}</strong>
-                {" Use Cancel in the Console."}
-              </li>
-            </ul>
-          </section>
-
-          <section id="first" class="wl-card" aria-labelledby="wl-first">
-            <h2 id="wl-first">{"6. Your first request"}</h2>
-            <p>{"Open the Console and try these, in order:"}</p>
-            <ol class="wl-steps">
-              <li>
-                <code>{"List the channels in my server"}</code>
-                {" (read only)."}
-              </li>
-              <li>
-                <code>{"Create a text channel called controller-test"}</code>
-                {" (adds something small)."}
-              </li>
-              <li>
-                <code>{"Delete the channel controller-test"}</code>
-                {" (watch it ask for approval, then clean up)."}
-              </li>
-            </ol>
-            <p>
-              <a class="btn btn-primary" href="/dashboard">{"Open the Console"}</a>
-            </p>
-          </section>
-
-          <section class="wl-card" aria-labelledby="wl-plan">
-            <h2 id="wl-plan">{"7. Your plan and limits"}</h2>
-            <p>
-              {`You're on the ${planName} plan: up to ${p.runsPerDay} agent runs a day and ${p.sandboxMinutes} minutes of sandbox time a day for commands. `}
-              {p.plan === "trial"
-                ? "Your Trial includes browser automation and an open sandbox network."
-                : "Free runs use a restricted sandbox network and no browser automation."}
-              {" "}
-              <a href="/plan">{"Change plan"}</a>
-            </p>
-          </section>
-
-          <section class="wl-card" aria-labelledby="wl-data">
-            <h2 id="wl-data">{"8. Your data is yours"}</h2>
-            <p>
-              {"Finished runs are deleted automatically after 30 days. You can download everything we hold, delete your run history, disconnect your server, or delete your account at any time from "}
-              <a href="/settings">{"Settings"}</a>
-              {"."}
-            </p>
-          </section>
-
-          <form method="post" action="/welcome" class="wl-finish">
-            <input type="hidden" name="action" value="finish" />
-            <SubmitButton
-              buttonClass="btn btn-primary"
-              label={p.onboarded ? "Back to the Console" : "Finish setup"}
-              pendingLabel="Saving…"
-            />
-            {p.onboarded ? null : (
-              <button class="btn btn-sm" type="submit" name="action" value="skip" formnovalidate>
-                {"Skip for now"}
+            <form
+              id="ob-finish"
+              method="post"
+              action="/welcome"
+              class="ob-card ob-finish"
+              data-tour-step="finish"
+              data-tour-final=""
+              data-tour-title="You're ready"
+              data-tour-text="Open the Console and describe what you want done."
+            >
+              <span class="ob-done" aria-hidden="true">{"✓"}</span>
+              <p class="ob-lead">{"Try this first"}</p>
+              <p class="ob-sample">{"List the channels in my server"}</p>
+              <p>{"It only reads, so nothing in your server changes."}</p>
+              <input type="hidden" name="done" value="1" />
+              <button class="btn btn-primary" type="submit" name="action" value="finish">
+                {p.onboarded ? "Back to the Console" : "Open the Console"}
               </button>
-            )}
-          </form>
-        </div>
-      </Layout>
+            </form>
+          </div>
+          </div>
+        </main>
+        <Tour />
+      </>
     )
   }
 }

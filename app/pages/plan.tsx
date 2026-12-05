@@ -35,6 +35,17 @@ export function PlanPage(handle: Handle<PlanPageProps>) {
     const { error, trialUsed, currentPlan, notice } = handle.props
     return (
       <main class="tier-grid">
+        <header class="tier-intro">
+          <a class="auth-brand" href="/">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M2.5 5h19L12 20.5z" fill="currentColor" />
+            </svg>
+            Controller
+          </a>
+          <h1>{"Choose your plan"}</h1>
+          {error ? <p class="auth-err" role="alert">{error}</p> : null}
+          {notice ? <p class="auth-ok" role="status">{notice}</p> : null}
+        </header>
         <section class={currentPlan === "trial" ? "tier tier-current" : "tier" + (trialUsed ? " disabled" : "")}>
           <div class="tier-head">
             <div>
@@ -55,8 +66,6 @@ export function PlanPage(handle: Handle<PlanPageProps>) {
               {"Full access for 30 days. When it ends, your plan resets and you choose again."}
             </p>
           )}
-          {error ? <p class="auth-err">{error}</p> : null}
-          {notice ? <p class="auth-ok">{notice}</p> : null}
           {trialUsed ? null : (
             <form method="post" action="/plan">
               <input type="hidden" name="plan" value="trial" />
@@ -81,8 +90,6 @@ export function PlanPage(handle: Handle<PlanPageProps>) {
               <li key={b}>{b}</li>
             ))}
           </ul>
-          {error ? <p class="auth-err">{error}</p> : null}
-          {notice ? <p class="auth-ok">{notice}</p> : null}
           {currentPlan === "free" ? null : (
             <form method="post" action="/plan">
               <input type="hidden" name="plan" value="free" />

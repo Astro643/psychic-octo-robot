@@ -249,15 +249,6 @@ export async function listResumableRuns() {
   return (await db.findMany(runs, { where: inList(runs.status, ACTIVE_STATUSES) })) as unknown as RunRow[]
 }
 
-// A user's most recent runs, newest first, for the dashboard's Recent runs frame.
-export async function listRecentRuns(userId: string, limit = 10) {
-  return (await db.findMany(runs, {
-    where: { user_id: userId },
-    orderBy: ["created_at", "desc"],
-    limit,
-  })) as unknown as RunRow[]
-}
-
 // updateMany rather than update: update() throws when the row is gone, and a run purged mid-flight should not
 // crash the runner.
 export async function saveRunState(id: string, state: unknown) {

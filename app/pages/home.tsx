@@ -1,6 +1,7 @@
 import type { PageMeta } from "../lib/page.ts"
 import { inviteHref } from "../lib/site-config.ts"
 import { CONSOLE, Layout, PREFETCH } from "../ui/chrome.tsx"
+import { CONSOLE_PATH } from "../ui/paths.ts"
 
 export const meta: PageMeta = {
   title: "Controller · Agentic infrastructure for Discord",
@@ -62,10 +63,10 @@ function Cta() {
       {inviteHref ? (
         <>
           <a class="btn btn-primary" href={inviteHref}>Add to Discord</a>
-          <a class="btn" href="/dashboard" {...CONSOLE}>Open Console</a>
+          <a class="btn" href={CONSOLE_PATH} {...CONSOLE}>Open Console</a>
         </>
       ) : (
-        <a class="btn btn-primary" href="/dashboard" {...CONSOLE}>Open Console</a>
+        <a class="btn btn-primary" href={CONSOLE_PATH} {...CONSOLE}>Open Console</a>
       )}
     </div>
   )
@@ -95,11 +96,11 @@ function HomeRail() {
         {inviteHref ? (
           <>
             <a class="btn btn-primary" href={inviteHref}>Add to Discord</a>
-            <a class="btn" href="/dashboard" {...CONSOLE}>Open Console</a>
+            <a class="btn" href={CONSOLE_PATH} {...CONSOLE}>Open Console</a>
           </>
         ) : (
           <>
-            <a class="btn btn-primary" href="/dashboard" {...CONSOLE}>Open Console</a>
+            <a class="btn btn-primary" href={CONSOLE_PATH} {...CONSOLE}>Open Console</a>
             <a class="btn" href="/docs" {...PREFETCH}>Read the docs</a>
           </>
         )}

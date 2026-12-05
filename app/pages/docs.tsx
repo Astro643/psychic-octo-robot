@@ -120,8 +120,8 @@ export function DocsPage() {
         <ul>
           <li>
             <b>You approve the risky steps.</b> Deleting channels or roles, kicking, banning or unbanning members,
-            changing role or channel permissions, and HTTP requests that change data (anything but GET) all pause until
-            you approve them.
+            adding or removing a member's role, changing role or channel permissions, and every HTTP request (even a
+            read) all pause until you approve them.
           </li>
           <li>
             <b>Your server only.</b> The Discord tools only act on the server you linked with /link, and their inputs are
