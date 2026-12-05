@@ -26,6 +26,7 @@ import {
   type RunRow,
 } from "../lib/db.ts"
 import { resolveRunControl, startAgentRun } from "../lib/runner.ts"
+import { chatReply } from "../lib/replies.ts"
 import { toRunSummary } from "../lib/frames.ts"
 import type { RunSummary, SystemStatus } from "../lib/frames.ts"
 
@@ -443,6 +444,14 @@ export async function consoleChat(context: { request: Request }) {
     kind === "free"
       ? "Free — no browser automation (sandbox_browse is Trial-only); sandbox shell commands are limited to 30 seconds and can only reach package registries and code hosts"
       : "Trial — every tool is available, including the headless browser and open sandbox network"
+
+  // Deterministic replies handle the common conversational intents instantly;
+  // anything ambiguous falls through to the model unchanged.
+  const canned = chatReply(message, {
+    discord,
+    plan: kind === "free" ? "Free" : kind === "trial" ? "Trial" : "none",
+  })
+  if (canned) return Response.json({ reply: canned, task: null })
 
   try {
     if (!modalLlmEnabled()) throw new Error("MODAL_LLM_URL is not configured")

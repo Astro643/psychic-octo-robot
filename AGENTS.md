@@ -109,7 +109,9 @@ not query the database because Prisma Postgres bills per query).
 - Discord tools get their guild from the run owner's connection (`guildForUser` in `runner.ts`), looked up before every
   Discord call. `DISCORD_GUILD_ID` is only the fallback for the operator bearer key.
 - Console has two modes: Chat (`/api/controller/chat`; when it proposes a task the plan card appears inline in the chat
-  with Run/Cancel) and Task (task history, approvals, and the same plan card for tasks typed there). Tasks do NOT require
+  with Run/Cancel) and Task (task history, approvals, and the same plan card for tasks typed there). Chat first tries
+  `app/lib/replies.ts` — deterministic template replies for greetings, capabilities, plans, linking, status and
+  out-of-scope requests (returns null on anything ambiguous, so the model path is unchanged for real work). Tasks do NOT require
   a linked server — the connect card is shown inside Task as a section when Discord isn't linked, and the plan prompt
   tells the model to avoid discord_* tools until one is (`discordConnected` in `agentPreview`).
 
