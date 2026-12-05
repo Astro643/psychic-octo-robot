@@ -70,6 +70,29 @@ describe("parseAgentTurn memory fields", () => {
     assert.equal(turn?.scratchpad?.length, 2000)
   })
 
+  it("parses a parallel tools batch with memory fields", () => {
+    const turn = parseAgentTurn({
+      type: "tools",
+      calls: [TOOL_CALL, { tool: "discord_list_roles", label: "Roles", arguments: {} }],
+      todos: { done: [], remaining: ["inspect"], blocked: [] },
+      scratchpad: "ids noted",
+    })
+    assert.equal(turn?.type, "tools")
+    if (turn?.type === "tools") assert.equal(turn.calls.length, 2)
+    assert.deepEqual(turn?.todos?.remaining, ["inspect"])
+    assert.equal(turn?.scratchpad, "ids noted")
+  })
+
+  it("rejects batches that are empty, oversized, or contain an invalid call", () => {
+    assert.equal(parseAgentTurn({ type: "tools", calls: [] }), null)
+    assert.equal(
+      parseAgentTurn({ type: "tools", calls: Array.from({ length: 5 }, () => TOOL_CALL) }),
+      null,
+    )
+    assert.equal(parseAgentTurn({ type: "tools", calls: [TOOL_CALL, { tool: "not_a_tool" }] }), null)
+    assert.equal(parseAgentTurn({ type: "tools" }), null)
+  })
+
   it("still rejects turns without a valid call or answer", () => {
     assert.equal(parseAgentTurn({ type: "tool", todos: { done: ["x"], remaining: [], blocked: [] } }), null)
     assert.equal(parseAgentTurn({ type: "final", todos: { done: ["x"], remaining: [], blocked: [] } }), null)

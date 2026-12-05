@@ -20,6 +20,18 @@ export const APPROVAL_TOOLS = new Set<AgentToolName>([
   "discord_remove_member_role",
 ]);
 
+// Tools that only read state and can never need approval: safe to fire several at once because they cannot
+// change anything and their order does not matter. Everything else stays sequential — writes keep their
+// order, and approval-gated calls are handled one at a time.
+export const PARALLEL_SAFE_TOOLS = new Set<string>([
+  "discord_get_guild",
+  "discord_list_channels",
+  "discord_list_roles",
+  "discord_list_members",
+  "discord_read_messages",
+  "sandbox_web_search",
+]);
+
 // What a run may have learned from people or pages we do not control. Once a run has read any of it, its next
 // move could be steered by text a stranger wrote (prompt injection), so the tools that can carry data out to the
 // open internet then need a person's approval too.

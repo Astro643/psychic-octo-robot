@@ -11,6 +11,7 @@ import {
 } from "./agent-tools.ts"
 import { fetchGuildEntities, fetchMemberName } from "./fastlane.ts"
 import { nameMap } from "./plan-check.ts"
+import { PARALLEL_SAFE_TOOLS } from "./tool-rules.ts"
 import { generateAgentTurn, MAX_AGENT_TURNS, type AgentMessage, type AgentPlan, type AgentTodos, type AgentTurn } from "./agent.ts"
 import { compactMessages } from "./compact.ts"
 import { critiqueRun, MAX_CRITIC_RETRIES } from "./verify.ts"
@@ -54,9 +55,10 @@ interface AgentState {
   answer?: string
   // The run has read content a stranger could have written (Discord messages, web pages). See tool-rules.ts.
   tainted?: boolean
-  // The call being handled right now, saved together with the queue it was taken from so a restart can neither
-  // repeat it nor lose it. "chosen": picked, may still be waiting for approval. "running": its tool had started.
-  current?: { call: AgentToolCall; phase: "chosen" | "running" }
+  // The call(s) being handled right now, saved together with the queue they were taken from so a restart can
+  // neither repeat them nor lose them. "chosen": picked, may still be waiting for approval. "running": its
+  // tool(s) had started. A parallel batch is saved as `calls`; a single call as `call`.
+  current?: { call?: AgentToolCall; calls?: AgentToolCall[]; phase: "chosen" | "running" }
   // The model's working memory, rewritten on every model turn and persisted so a restart keeps it.
   todos?: AgentTodos
   scratchpad?: string
@@ -268,15 +270,34 @@ async function runAgent(runId: string) {
     await saveRunState(runId, state)
   }
 
-  // Picks up where an earlier process stopped.
-  if (state.current?.phase === "running") {
-    pushToolExchange(state, state.current.call, {
-      ok: false,
-      output: "The server restarted while this step was running, so whether it finished is unknown. Inspect the current state before retrying it.",
+  // A parallel batch of read-only calls: all started together, one result recorded per call. The batch is
+  // saved as "running" first, so a restart marks every call in it interrupted rather than re-running any.
+  const runBatch = async (calls: AgentToolCall[]) => {
+    state.current = { calls, phase: "running" }
+    await saveRunState(runId, state)
+    const results = await Promise.all(calls.map((entry) => execute(entry)))
+    calls.forEach((entry) => {
+      if (taintsRun(entry.tool, approvalContext())) state.tainted = true
     })
     state.current = undefined
+    calls.forEach((entry, index) => pushToolExchange(state, entry, results[index]))
+    await saveRunState(runId, state)
+  }
+
+  // Picks up where an earlier process stopped. A parallel batch that was mid-flight is treated the same way
+  // as a single call: every call in it is recorded as interrupted with an unknown outcome, never re-run.
+  const interruptedCalls = () =>
+    state.current?.calls ?? (state.current?.call ? [state.current.call] : [])
+  if (state.current?.phase === "running") {
+    for (const call of interruptedCalls()) {
+      pushToolExchange(state, call, {
+        ok: false,
+        output: "The server restarted while this step was running, so whether it finished is unknown. Inspect the current state before retrying it.",
+      })
+    }
+    state.current = undefined
   } else if (state.current?.phase === "chosen") {
-    state.queue.unshift(state.current.call) // handled again below; its approval (if any) is still on the run row
+    state.queue.unshift(...interruptedCalls()) // handled again below; approvals (if any) are still on the run row
     state.current = undefined
   }
   await saveRunState(runId, state)
@@ -340,7 +361,26 @@ async function runAgent(runId: string) {
           await saveRunState(runId, state)
           break
         }
-        call = turn.call
+        if (turn.type === "tools") {
+          const calls = turn.calls
+          // Parallel only when EVERY call is a read that can never need approval; anything else falls back
+          // to the sequential path so approvals and write ordering are preserved exactly.
+          const parallel = calls.every(
+            (entry) =>
+              PARALLEL_SAFE_TOOLS.has(entry.tool) &&
+              !requiresApproval(entry.tool, entry.arguments, approvalContext()),
+          )
+          if (parallel) {
+            state.current = { calls, phase: "chosen" }
+            await saveRunState(runId, state)
+            await runBatch(calls)
+            continue
+          }
+          call = calls[0]
+          state.queue.unshift(...calls.slice(1))
+        } else {
+          call = turn.call
+        }
       }
       // Saved together with the shortened queue: from here a restart finds this call in `current`, not twice.
       state.current = { call, phase: "chosen" }
