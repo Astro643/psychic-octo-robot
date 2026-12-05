@@ -32,6 +32,26 @@ interface ModelLike {
   generate(inputs: Record<string, unknown>): Promise<{ slice: (a: unknown, b: unknown) => unknown }>;
 }
 
+// transformers.js is loaded from the CDN at runtime, not bundled: its onnxruntime-web dependency ships a
+// CommonJS build that the Remix asset compiler (ESM-only) rejects. The indirect import keeps the specifier
+// invisible to the bundler; the site's CSP has no script-src so this is allowed.
+const TJS_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2";
+
+interface TransformersModule {
+  AutoModelForImageTextToText: {
+    from_pretrained(id: string, options: Record<string, unknown>): Promise<unknown>;
+  };
+  AutoTokenizer: {
+    from_pretrained(id: string): Promise<unknown>;
+  };
+  env: { allowLocalModels: boolean };
+}
+
+function importTransformers(): Promise<TransformersModule> {
+  const importer = new Function("u", "return import(u)") as (u: string) => Promise<TransformersModule>;
+  return importer(TJS_URL);
+}
+
 let state: LocalChatState = "off";
 let tokenizer: TokenizerLike | null = null;
 let model: ModelLike | null = null;
@@ -65,7 +85,7 @@ export function warmLocalChat(): void {
   state = "loading";
   void (async () => {
     try {
-      const { AutoModelForImageTextToText, AutoTokenizer, env } = await import("@huggingface/transformers");
+      const { AutoModelForImageTextToText, AutoTokenizer, env } = await importTransformers();
       env.allowLocalModels = false;
       const [tok, mdl] = await Promise.all([
         AutoTokenizer.from_pretrained(MODEL_ID),

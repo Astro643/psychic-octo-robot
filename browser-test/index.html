@@ -1,0 +1,78 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Ministral browser test</title>
+<style>body{font:14px monospace;background:#111;color:#ddd;padding:2em}pre{white-space:pre-wrap}</style>
+</head>
+<body>
+<h2>Ministral 3B browser inference test</h2>
+<div id="status">checking environment…</div>
+<pre id="log"></pre>
+<script>
+// Survives a renderer crash: every milestone is appended to localStorage.
+const KEY = "ministral-test-log"
+const logEl = document.getElementById("log")
+const statusEl = document.getElementById("status")
+const mark = (m) => {
+  const line = `[${new Date().toISOString().slice(11, 19)}] ${m}`
+  try { localStorage.setItem(KEY, (localStorage.getItem(KEY) ?? "") + line + "\n") } catch {}
+  logEl.textContent += line + "\n"
+  console.log(line)
+}
+window.addEventListener("error", (e) => mark("PAGE ERROR: " + e.message))
+window.addEventListener("unhandledrejection", (e) => mark("UNHANDLED: " + e.reason))
+</script>
+<script type="module">
+const MODEL_ID = "mistralai/Ministral-3-3B-Instruct-2512-ONNX"
+mark(`userAgent: ${navigator.userAgent}`)
+mark(`navigator.gpu: ${typeof navigator.gpu !== "undefined" ? "yes" : "NO"}`)
+mark(`deviceMemory: ${navigator.deviceMemory ?? "?"}GB`)
+
+if (!navigator.gpu) { statusEl.textContent = "NO WEBGPU"; throw new Error("no webgpu") }
+statusEl.textContent = "loading transformers.js…"
+
+const t0 = performance.now()
+const { AutoModelForImageTextToText, AutoTokenizer, env } = await import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2")
+env.allowLocalModels = false
+mark("transformers.js loaded — fetching model (cached files skip download)…")
+
+const t1 = performance.now()
+let lastMb = -1
+const [tokenizer, model] = await Promise.all([
+  AutoTokenizer.from_pretrained(MODEL_ID).then((t) => { mark("tokenizer ready"); return t }),
+  AutoModelForImageTextToText.from_pretrained(MODEL_ID, {
+    device: "webgpu",
+    dtype: { embed_tokens: "q4f16", vision_encoder: "q4", decoder_model_merged: "q4f16" },
+    progress_callback: (e) => {
+      if (e.status === "progress" && e.total && e.loaded !== lastMb) {
+        lastMb = e.loaded
+        mark(`dl ${(e.loaded / 1e6).toFixed(0)}/${(e.total / 1e6).toFixed(0)}MB`)
+      } else if (e.status) mark(`status: ${e.status} ${e.file ?? ""}`)
+    },
+  }).then((m) => { mark("MODEL OBJECT READY"); return m }),
+])
+mark(`model ready in ${((performance.now() - t1) / 1000 / 60).toFixed(1)} min`)
+statusEl.textContent = "model ready — generating…"
+
+const messages = [
+  { role: "system", content: "You are Controller, a casual assistant that automates Discord servers. Keep replies short and human, lowercase-ish. You can only chat; if asked to do something, say to use the Task tab." },
+  { role: "user", content: "hey, what's the free plan actually give me?" },
+]
+const inputs = tokenizer.apply_chat_template(messages, { add_generation_prompt: true, return_dict: true })
+mark("prompt templated, generating…")
+const t2 = performance.now()
+const outputs = await model.generate({
+  input_ids: inputs.input_ids,
+  attention_mask: inputs.attention_mask,
+  max_new_tokens: 120,
+  do_sample: true,
+  temperature: 0.8,
+})
+mark("generate() returned")
+const fresh = outputs.slice(null, [inputs.input_ids.dims.at(-1), null])
+const reply = tokenizer.batch_decode(fresh, { skip_special_tokens: true })[0].trim()
+const secs = ((performance.now() - t2) / 1000).toFixed(1)
+mark(`--- reply (${secs}s) ---\n${reply}`)
+statusEl.textContent = `done in ${secs}s`
+</script>
+</body>
+</html>
