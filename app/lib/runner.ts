@@ -11,7 +11,9 @@ import {
 } from "./agent-tools.ts"
 import { fetchGuildEntities, fetchMemberName } from "./fastlane.ts"
 import { nameMap } from "./plan-check.ts"
-import { generateAgentTurn, MAX_AGENT_TURNS, type AgentMessage, type AgentPlan } from "./agent.ts"
+import { generateAgentTurn, MAX_AGENT_TURNS, type AgentMessage, type AgentPlan, type AgentTodos, type AgentTurn } from "./agent.ts"
+import { compactMessages } from "./compact.ts"
+import { critiqueRun, MAX_CRITIC_RETRIES } from "./verify.ts"
 import { endRunBox, warmRunBox } from "./box.ts"
 import { effectivePlan, planKind } from "./tier.ts"
 
@@ -55,6 +57,21 @@ interface AgentState {
   // The call being handled right now, saved together with the queue it was taken from so a restart can neither
   // repeat it nor lose it. "chosen": picked, may still be waiting for approval. "running": its tool had started.
   current?: { call: AgentToolCall; phase: "chosen" | "running" }
+  // The model's working memory, rewritten on every model turn and persisted so a restart keeps it.
+  todos?: AgentTodos
+  scratchpad?: string
+  // How many times the end-of-run critic has sent the run back to work.
+  criticRetries?: number
+}
+
+// A fresh run starts with the plan's own steps as its todo list, so the model always sees what the run set out
+// to do even before its first turn.
+function seedTodos(plan: AgentPlan): AgentTodos {
+  return {
+    done: [],
+    remaining: plan.steps.map((step) => step.label).filter(Boolean).slice(0, 20),
+    blocked: [],
+  }
 }
 
 function initialAgentState(run: RunRow, plan: AgentPlan): AgentState {
@@ -68,6 +85,9 @@ function initialAgentState(run: RunRow, plan: AgentPlan): AgentState {
     answer: prior?.answer,
     tainted: prior?.tainted === true,
     current: prior?.current,
+    todos: prior?.todos ?? seedTodos(plan),
+    scratchpad: prior?.scratchpad,
+    criticRetries: prior?.criticRetries,
   }
 }
 
@@ -173,6 +193,12 @@ async function awaitApproval(
   return "rejected"
 }
 
+// The model rewrites its task list and notes every turn; keep whichever fields it actually sent.
+function applyTurnMemory(state: AgentState, turn: AgentTurn) {
+  if (turn.todos) state.todos = turn.todos
+  if (turn.scratchpad !== undefined) state.scratchpad = turn.scratchpad
+}
+
 function pushToolExchange(state: AgentState, call: AgentToolCall, result: AgentToolResult) {
   state.messages.push({ role: "assistant", content: JSON.stringify({ type: "tool", call }) })
   state.messages.push({
@@ -271,11 +297,47 @@ async function runAgent(runId: string) {
 
       let call = state.queue.shift() ?? null
       if (!call) {
+        // Long runs outgrow the context window with stale tool dumps; clip old exchanges before asking
+        // the model for its next move. Todos and scratchpad carry the durable facts across the cut.
+        const compacted = compactMessages(state.messages)
+        if (compacted !== state.messages) {
+          state.messages = compacted
+          await saveRunState(runId, state)
+        }
         const turn = await generateAgentTurn(state.messages, {
           plan: fullAccess() ? "full" : "free",
+          memory: { todos: state.todos ?? null, scratchpad: state.scratchpad ?? "" },
         })
+        applyTurnMemory(state, turn)
         if (turn.type === "final") {
-          state.answer = turn.answer
+          // The critic checks the draft answer against what was asked and done. A "gap" sends the
+          // run back to work (bounded); anything else — pass, or the critic itself failing — lets
+          // the run finish with the model's answer (or the critic's tightened wording).
+          const verdict = await critiqueRun({
+            request: plan.prompt,
+            summary: plan.summary,
+            todos: state.todos ?? null,
+            steps: state.steps,
+            answer: turn.answer,
+          })
+          if (
+            verdict?.verdict === "gap" &&
+            verdict.missing.length > 0 &&
+            (state.criticRetries ?? 0) < MAX_CRITIC_RETRIES &&
+            state.steps.length < MAX_AGENT_TURNS
+          ) {
+            state.criticRetries = (state.criticRetries ?? 0) + 1
+            state.messages.push({
+              role: "user",
+              content:
+                `Verification found this request is not finished yet: ${verdict.missing.join("; ")}. ` +
+                "Continue working on the missing parts, or answer again explaining clearly why each one cannot be done.",
+            })
+            await saveRunState(runId, state)
+            continue
+          }
+          state.answer = verdict?.answer ?? turn.answer
+          await saveRunState(runId, state)
           break
         }
         call = turn.call

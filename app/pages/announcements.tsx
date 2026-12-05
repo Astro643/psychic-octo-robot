@@ -21,8 +21,8 @@ export function AnnouncementsPage() {
         </h2>
         <p class="updated">December 2026</p>
         <p>
-          The agent pipeline: a deterministic fast lane for everyday Discord actions, a Discord specialist model for
-          server work, and a general model for everything else — all self-hosted.
+          The agent pipeline: a deterministic fast lane for everyday Discord actions and a general model for
+          everything else — all self-hosted.
         </p>
 
         <h2>
@@ -51,13 +51,13 @@ export function AnnouncementsPage() {
         </p>
 
         <h2>
-          A specialist for Discord work <span class="ann-tag">Live</span>
+          One model, kept honest <span class="ann-tag">Live</span>
         </h2>
         <p class="updated">December 2026</p>
         <p>
-          Discord-domain requests route to a purpose-built specialist model before the general model sees them. Ambiguous
-          or non-Discord work goes straight to the main model, so each request lands on the smallest model that can handle
-          it.
+          The separate Discord specialist model has been retired: everyday Discord work is planned by the deterministic
+          fast lane, and everything else goes to the main model, which now carries its own task list, working notes and
+          an end-of-run review on every task.
         </p>
       </div>
     </Layout>

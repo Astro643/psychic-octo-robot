@@ -1,26 +1,18 @@
-// Client for the self-hosted agent models on Modal (LFM behind
+// Client for the self-hosted agent model on Modal (behind
 // llama-server's OpenAI-compatible /v1/chat/completions). This is the only
 // agent backend: a cold start, timeout, or malformed response fails the
 // call — callers must handle the error, there is no second provider.
 //
-// MODAL_LLM_URL        — main model (1.7B generalist), temperature 0.7
-// SPECIALIST_LLM_URL   — optional Discord specialist (350M), temperature 0.2;
-//                        only consulted when the gate (app/lib/gate.ts) says
-//                        the prompt is Discord-domain
+// MODAL_LLM_URL        — the agent model, temperature 0.7
 // MODAL_LLM_JSON_MODE  — "off" disables response_format json_object (escape
 //                        hatch for llama-server builds that reject it)
 
 const endpoint = () => (process.env.MODAL_LLM_URL ?? "").replace(/\/+$/, "")
-const specialistEndpoint = () => (process.env.SPECIALIST_LLM_URL ?? "").replace(/\/+$/, "")
 const timeoutMs = () => Number(process.env.MODAL_LLM_TIMEOUT_MS ?? 300_000)
 const jsonMode = () => process.env.MODAL_LLM_JSON_MODE !== "off"
 
 export function modalLlmEnabled() {
   return !!endpoint()
-}
-
-export function specialistLlmEnabled() {
-  return !!specialistEndpoint()
 }
 
 async function chatCompletion(
@@ -58,10 +50,4 @@ async function chatCompletion(
 
 export async function modalGenerateJson<T>(prompt: string, system: string): Promise<T> {
   return (await chatCompletion(endpoint(), prompt, system, 0.7)) as T
-}
-
-// Discord specialist: deterministic tool calls, one shot. Callers treat any
-// failure or unusable output as "not mine" and fall back to the main chain.
-export async function specialistGenerateJson<T>(prompt: string, system: string): Promise<T> {
-  return (await chatCompletion(specialistEndpoint(), prompt, system, 0.2)) as T
 }

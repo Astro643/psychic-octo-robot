@@ -80,13 +80,9 @@ Single Remix 3.3.0 app: marketing site + Console overlay + agent backend
      live guild entity resolution, ~5ms, no model call); anything ambiguous
      returns null and falls through. `discord_other` and unplaceable clauses
      get a ranked slot-grammar fallback (`parseDiscordOther`) before giving up.
-  2. Discord-domain decision — `app/lib/gate.ts` (binary TF-IDF gate,
-     `discordScore()` exposes the raw logit for trajectory tuning) OR a
-     discord_* intent label — routes to the optional specialist
-     (`SPECIALIST_LLM_URL`, 350M). The specialist has a circuit breaker:
-     3 consecutive unusable/failed responses skips it for 5 minutes.
-     Any failure falls through to the main model.
-  3. `modalGenerateJson` — the main model, last resort. Completed runs log
+  2. `modalGenerateJson` — the main model for everything the fast lane
+     can't parse. (`gate.ts`'s `discordScore()` still feeds trajectory
+     metadata only; the 350M specialist was removed.) Completed runs log
      one `[trajectory]` JSONL line (only when `LOG_TRAJECTORIES=1`; off by default because it
      writes prompts and tool outputs to process logs, which the privacy policy's 30-day deletion does not cover) (steps + answer + route/intent/gateScore)
      for fine-tuning data.
@@ -94,7 +90,7 @@ Single Remix 3.3.0 app: marketing site + Console overlay + agent backend
 
 ## Env vars (see .env.example)
 
-`DATABASE_URL` (Prisma Postgres pooled string), `DB_POOL_MAX` (optional), `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `BETTER_AUTH_API_KEY` (optional, infra dashboard), `MAILEROO_API_KEY`, `MAILEROO_FROM`, `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`, `MODAL_LLM_URL` (required — the only model backend), `MODAL_LLM_TIMEOUT_MS`, `MODAL_LLM_JSON_MODE`, `SPECIALIST_LLM_URL` (optional), `STEEL_API_KEY`,
+`DATABASE_URL` (Prisma Postgres pooled string), `DB_POOL_MAX` (optional), `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `BETTER_AUTH_API_KEY` (optional, infra dashboard), `MAILEROO_API_KEY`, `MAILEROO_FROM`, `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`, `MODAL_LLM_URL` (required — the only model backend), `MODAL_LLM_TIMEOUT_MS`, `MODAL_LLM_JSON_MODE`, `STEEL_API_KEY`,
 `DISCORD_TOKEN`, `DISCORD_APP_ID`, `DISCORD_APP_PUBLIC_KEY`, optional `DISCORD_GUILD_ID` (bearer API key only), optional `AGENT_API_KEY`, `PORT`, `NODE_ENV`.
 
 Deploy: `render.yaml` (Render web service, `npm ci` / `npm start`; health check is `/healthz`, which does

@@ -141,6 +141,61 @@ async function assertChannelBelongsToGuild(token: string, channelId: string, gui
   if (channel.guild_id !== guildId) throw new Error("The channel is not in the connected Discord server");
 }
 
+// Post-write verification: a 2xx from Discord means the API accepted the call, but for the mutations where
+// "accepted" and "actually true" can diverge (deletes, kicks, bans, creates) we re-read the state once and
+// report what we found. One extra GET per write, best-effort — a failed check says "unverified", never
+// turns a success into a failure.
+async function verifyDiscordMutation(
+  token: string,
+  guildId: string,
+  call: AgentToolCall,
+  data: unknown,
+): Promise<string | null> {
+  const args = call.arguments ?? {};
+  const id = (key: string) => (typeof args[key] === "string" ? (args[key] as string) : "");
+  const get = async (path: string) => {
+    const res = await fetch(`https://discord.com/api/v10${path}`, {
+      headers: { Authorization: `Bot ${token}` },
+      signal: AbortSignal.timeout(8_000),
+    });
+    return res.status;
+  };
+  try {
+    switch (call.tool) {
+      case "discord_delete_channel": {
+        const status = await get(`/channels/${id("channel_id")}`);
+        return status === 404 ? "verified: channel is gone" : `UNVERIFIED: channel still returns HTTP ${status}`;
+      }
+      case "discord_delete_role": {
+        const status = await get(`/guilds/${guildId}/roles/${id("role_id")}`);
+        return status === 404 ? "verified: role is gone" : `UNVERIFIED: role still returns HTTP ${status}`;
+      }
+      case "discord_kick_member": {
+        const status = await get(`/guilds/${guildId}/members/${id("user_id")}`);
+        return status === 404 ? "verified: member is no longer in the server" : `UNVERIFIED: member lookup returns HTTP ${status}`;
+      }
+      case "discord_ban_member": {
+        const status = await get(`/guilds/${guildId}/bans/${id("user_id")}`);
+        return status === 200 ? "verified: user is banned" : `UNVERIFIED: ban lookup returns HTTP ${status}`;
+      }
+      case "discord_unban_member": {
+        const status = await get(`/guilds/${guildId}/bans/${id("user_id")}`);
+        return status === 404 ? "verified: user is unbanned" : `UNVERIFIED: ban lookup returns HTTP ${status}`;
+      }
+      case "discord_create_channel": {
+        const channelId = data && typeof data === "object" ? (data as { id?: unknown }).id : null;
+        if (typeof channelId !== "string" || !channelId) return null;
+        const status = await get(`/channels/${channelId}`);
+        return status === 200 ? "verified: channel exists" : `UNVERIFIED: new channel returns HTTP ${status}`;
+      }
+      default:
+        return null;
+    }
+  } catch {
+    return "verification unavailable";
+  }
+}
+
 async function runDiscordTool(call: AgentToolCall, guildId: string | null | undefined): Promise<AgentToolResult> {
   const token = process.env.DISCORD_TOKEN;
   if (!token) return { ok: false, output: "Discord tools are unavailable because DISCORD_TOKEN is not configured." };
@@ -186,13 +241,18 @@ async function runDiscordTool(call: AgentToolCall, guildId: string | null | unde
       ),
     };
   }
-  if (!text) return { ok: true, output: `Discord API ${response.status}` };
+  if (!text) {
+    const note = await verifyDiscordMutation(token, guildId, call, null);
+    return { ok: true, output: clip(`Discord API ${response.status}${note ? `\n[verify] ${note}` : ""}`) };
+  }
   try {
     const data: unknown = JSON.parse(text);
     const minimized = minimizeDiscordOutput(call.tool, data);
-    return { ok: true, output: clip(JSON.stringify(minimized, null, 2)) };
+    const note = await verifyDiscordMutation(token, guildId, call, data);
+    return { ok: true, output: clip(`${JSON.stringify(minimized, null, 2)}${note ? `\n[verify] ${note}` : ""}`) };
   } catch {
-    return { ok: true, output: clip(text) };
+    const note = await verifyDiscordMutation(token, guildId, call, null);
+    return { ok: true, output: clip(`${text}${note ? `\n[verify] ${note}` : ""}`) };
   }
 }
 
