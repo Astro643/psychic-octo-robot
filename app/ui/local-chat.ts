@@ -56,9 +56,17 @@ let state: LocalChatState = "off";
 let tokenizer: TokenizerLike | null = null;
 let model: ModelLike | null = null;
 
-// Whether this device can plausibly run the model: WebGPU, enough memory, and a connection that is not
-// metered or very slow. Anything uncertain answers false — the server path is always the fallback.
+// Disabled pending a safe capability probe. Two findings from real-hardware testing:
+//  - navigator.deviceMemory caps at 8, so it cannot distinguish 8GB from 32GB machines — there is no
+//    reliable JS signal for "enough RAM" before the download starts.
+//  - On an 8GB machine the model load OOM-killed the renderer outright (even a 1.7B model hit
+//    std::bad_alloc in ONNX Runtime). A renderer OOM is not catchable — the user's whole tab dies.
+// Until we can probe actual free memory or test on real 16GB+ hardware, the tier stays off and chat
+// uses templates → server exactly as before. Flip this to re-enable once a probe exists.
+const BROWSER_CHAT_ENABLED = false;
+
 export function localChatCapable(): boolean {
+  if (!BROWSER_CHAT_ENABLED) return false;
   if (typeof navigator === "undefined") return false;
   const nav = navigator as Navigator & {
     gpu?: unknown;
@@ -66,7 +74,7 @@ export function localChatCapable(): boolean {
     connection?: { saveData?: boolean; effectiveType?: string };
   };
   if (!nav.gpu) return false;
-  if ((nav.deviceMemory ?? 8) < 8) return false;
+  if ((nav.deviceMemory ?? 0) < 16) return false;
   const conn = nav.connection;
   if (conn?.saveData) return false;
   if (conn?.effectiveType === "slow-2g" || conn?.effectiveType === "2g") return false;
