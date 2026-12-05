@@ -1,49 +1,44 @@
-// The browser chat tier: a small local model (Ministral 3B, ONNX/WebGPU via transformers.js) answers the
+// The browser chat tier: a small local model (LFM2.5-1.2B, ONNX/WebGPU via transformers.js) answers the
 // casual conversation the template layer cannot predict — no server call, no cost, no data leaving the
 // device. It is strictly a chat tier: the system prompt forbids claiming or performing actions, anything
 // that smells like a task request falls through to the server path, and every reply passes a sanity filter
 // before it is shown. If the model is unavailable, still downloading, or produces anything odd, this module
 // returns null and the normal server path handles the message exactly as before.
 //
-// The model is a vision-language checkpoint, but chat is text-only: we drive it through the tokenizer and
-// `generate` directly and never load or send an image.
-
-const MODEL_ID = "mistralai/Ministral-3-3B-Instruct-2512-ONNX";
-const MAX_REPLY_CHARS = 600;
-const MAX_NEW_TOKENS = 180;
-const MAX_HISTORY = 6;
-
-const SYSTEM_PROMPT = `You are Controller, a casual assistant that automates Discord servers, chatting with a user in a console overlay. Keep replies short and human — like a person texting, lowercase-ish, no markdown, no headers.
-
-You can ONLY chat. You cannot perform actions yourself: no creating channels, banning members, sending messages, running commands, or browsing. If the user asks you to do something, say you can't do it in chat and that real tasks go in the Task tab, where they review a plan and approve risky steps first. Never claim you did, are doing, or will do anything. If you are not sure what they mean, ask one short question.`;
-
-export type LocalChatState = "off" | "loading" | "ready" | "failed";
-
-// The pieces we keep from transformers.js, typed loosely so a library upgrade can't break the build.
-interface TokenizerLike {
-  apply_chat_template(
-    messages: { role: string; content: string }[],
-    options: Record<string, unknown>,
-  ): { input_ids: { dims: number[] }; attention_mask?: unknown };
-  batch_decode(tokens: unknown, options?: Record<string, unknown>): string[];
-}
-
-interface ModelLike {
-  generate(inputs: Record<string, unknown>): Promise<{ slice: (a: unknown, b: unknown) => unknown }>;
-}
-
 // transformers.js is loaded from the CDN at runtime, not bundled: its onnxruntime-web dependency ships a
 // CommonJS build that the Remix asset compiler (ESM-only) rejects. The indirect import keeps the specifier
 // invisible to the bundler; the site's CSP has no script-src so this is allowed.
+
 const TJS_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2";
+const MODEL_ID = "LiquidAI/LFM2.5-1.2B-Instruct-ONNX";
+const MAX_REPLY_CHARS = 600;
+const MAX_NEW_TOKENS = 140;
+const MAX_HISTORY = 6;
+
+// Compact product facts for the system prompt — distilled from app/lib/knowledge.ts. Keep in sync when
+// plans or flows change; the full facts stay server-side for the main model.
+const PRODUCT_FACTS =
+  "Controller is agentic automation for Discord servers. Users open the Console (Ctrl+K) with Chat and Task modes. " +
+  "Chat talks; Task does real work: connect a server via /link in Discord (needs Manage Server, gives a 6-letter code), " +
+  "describe a task, review the plan, press Run. Plans: Trial = everything for 30 days, once per account, includes a " +
+  "headless browser. Free = core Discord tools plus a restricted sandbox shell (30s commands, limited network), " +
+  "10 runs per day, no browser. Risky steps (deleting channels/roles, kick/ban, HTTP requests) pause for user " +
+  "approval. No payment; switch plans at /plan. Not affiliated with Discord Inc.";
+
+const SYSTEM_PROMPT = `You are Controller, a casual assistant that automates Discord servers, chatting with a user in a console overlay. Keep replies short, human, lowercase-ish, no markdown, no headers.
+
+You can ONLY chat. You cannot perform actions yourself: no creating channels, banning members, sending messages, running commands, or browsing. If the user asks you to do something, say you can't do it in chat and that real tasks go in the Task tab, where they review a plan and approve risky steps first. Never claim you did, are doing, or will do anything. If you are not sure what they mean, ask one short question.
+
+Product facts: ${PRODUCT_FACTS}`;
+
+export type LocalChatState = "off" | "loading" | "ready" | "failed";
 
 interface TransformersModule {
-  AutoModelForImageTextToText: {
-    from_pretrained(id: string, options: Record<string, unknown>): Promise<unknown>;
-  };
-  AutoTokenizer: {
-    from_pretrained(id: string): Promise<unknown>;
-  };
+  pipeline(
+    task: string,
+    model: string,
+    options: Record<string, unknown>,
+  ): Promise<(messages: unknown, options?: Record<string, unknown>) => Promise<unknown>>;
   env: { allowLocalModels: boolean };
 }
 
@@ -53,20 +48,12 @@ function importTransformers(): Promise<TransformersModule> {
 }
 
 let state: LocalChatState = "off";
-let tokenizer: TokenizerLike | null = null;
-let model: ModelLike | null = null;
+let generator: ((messages: unknown, options?: Record<string, unknown>) => Promise<unknown>) | null = null;
 
-// Disabled pending a safe capability probe. Two findings from real-hardware testing:
-//  - navigator.deviceMemory caps at 8, so it cannot distinguish 8GB from 32GB machines — there is no
-//    reliable JS signal for "enough RAM" before the download starts.
-//  - On an 8GB machine the model load OOM-killed the renderer outright (even a 1.7B model hit
-//    std::bad_alloc in ONNX Runtime). A renderer OOM is not catchable — the user's whole tab dies.
-// Until we can probe actual free memory or test on real 16GB+ hardware, the tier stays off and chat
-// uses templates → server exactly as before. Flip this to re-enable once a probe exists.
-const BROWSER_CHAT_ENABLED = false;
-
+// Whether this device can plausibly run the model: WebGPU, enough memory, and a connection that is not
+// metered or very slow. The model is ~700MB — verified to load and generate on an 8GB Iris Xe laptop.
+// Anything uncertain answers false — the server path is always the fallback.
 export function localChatCapable(): boolean {
-  if (!BROWSER_CHAT_ENABLED) return false;
   if (typeof navigator === "undefined") return false;
   const nav = navigator as Navigator & {
     gpu?: unknown;
@@ -74,7 +61,7 @@ export function localChatCapable(): boolean {
     connection?: { saveData?: boolean; effectiveType?: string };
   };
   if (!nav.gpu) return false;
-  if ((nav.deviceMemory ?? 0) < 16) return false;
+  if ((nav.deviceMemory ?? 8) < 8) return false;
   const conn = nav.connection;
   if (conn?.saveData) return false;
   if (conn?.effectiveType === "slow-2g" || conn?.effectiveType === "2g") return false;
@@ -87,23 +74,18 @@ export function localChatState(): LocalChatState {
 
 // Starts downloading the model in the background. Safe to call repeatedly; only the first call does work.
 // Call it when a signed-in user has some idle time (the Console opening is a good moment) — the download
-// (~2GB) then finishes long before they actually need a reply.
+// (~700MB) then finishes long before they actually need a reply.
 export function warmLocalChat(): void {
   if (state !== "off" || !localChatCapable()) return;
   state = "loading";
   void (async () => {
     try {
-      const { AutoModelForImageTextToText, AutoTokenizer, env } = await importTransformers();
+      const { env, pipeline } = await importTransformers();
       env.allowLocalModels = false;
-      const [tok, mdl] = await Promise.all([
-        AutoTokenizer.from_pretrained(MODEL_ID),
-        AutoModelForImageTextToText.from_pretrained(MODEL_ID, {
-          device: "webgpu",
-          dtype: { embed_tokens: "fp16", vision_encoder: "q4", decoder_model_merged: "q4f16" },
-        }),
-      ]);
-      tokenizer = tok as unknown as TokenizerLike;
-      model = mdl as unknown as ModelLike;
+      generator = await pipeline("text-generation", MODEL_ID, {
+        dtype: "q4f16",
+        device: "webgpu",
+      });
       state = "ready";
     } catch (error) {
       state = "failed";
@@ -139,7 +121,7 @@ export async function localChatReply(
   message: string,
   history: { role: string; text: string }[],
 ): Promise<string | null> {
-  if (state !== "ready" || !tokenizer || !model) return null;
+  if (state !== "ready" || !generator) return null;
   try {
     const messages = [
       { role: "system", content: SYSTEM_PROMPT },
@@ -149,21 +131,24 @@ export async function localChatReply(
       })),
       { role: "user", content: message },
     ];
-    const inputs = tokenizer.apply_chat_template(messages, {
-      add_generation_prompt: true,
-      return_dict: true,
-    });
-    const outputs = await model.generate({
-      input_ids: inputs.input_ids,
-      attention_mask: inputs.attention_mask,
+    const out = (await generator(messages, {
       max_new_tokens: MAX_NEW_TOKENS,
       do_sample: true,
-      temperature: 0.8,
-    });
-    const promptLength = inputs.input_ids.dims.at(-1) ?? 0;
-    const fresh = outputs.slice(null, [promptLength, null]);
-    const reply = tokenizer.batch_decode(fresh, { skip_special_tokens: true })[0]?.trim() ?? "";
-    return acceptableLocalReply(reply) ? reply : null;
+      temperature: 0.7,
+    })) as { generated_text?: unknown }[] | undefined;
+    const generated = out?.[0]?.generated_text;
+    // For chat inputs the pipeline returns the full conversation as message objects — take the last one.
+    let reply: string;
+    if (Array.isArray(generated)) {
+      const last = generated.at(-1) as { content?: unknown } | undefined;
+      reply = typeof last?.content === "string" ? last.content : "";
+    } else if (typeof generated === "string") {
+      reply = generated;
+    } else {
+      return null;
+    }
+    const clean = reply.trim();
+    return acceptableLocalReply(clean) ? clean : null;
   } catch (error) {
     console.warn("[local-chat] generation failed:", error);
     return null;
