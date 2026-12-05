@@ -176,17 +176,15 @@ export function parseLocalPlan(text: string): LocalPlan | null {
   const steps: LocalPlanStep[] = [];
   for (const raw of value.steps) {
     if (!isPlainObject(raw)) return null;
-    if (
-      typeof raw.tool !== "string" ||
-      !LOCAL_TOOL_NAMES.has(raw.tool) ||
-      typeof raw.label !== "string" ||
-      !raw.label.trim() ||
-      raw.label.length > 120 ||
-      !isPlainObject(raw.arguments)
-    ) {
-      return null;
-    }
-    steps.push({ tool: raw.tool, label: raw.label.trim(), arguments: raw.arguments });
+    if (typeof raw.tool !== "string" || !LOCAL_TOOL_NAMES.has(raw.tool)) return null;
+    // Trivial sloppiness is fixed rather than rejected: a missing/overlong label is derived from the tool
+    // name, and non-object arguments become {} — a step that still lacks required args fails at run time
+    // and the server model takes over, which is a better outcome than dropping the whole plan here.
+    const label =
+      typeof raw.label === "string" && raw.label.trim()
+        ? raw.label.trim().slice(0, 120)
+        : raw.tool.replace(/^discord_/, "").replace(/_/g, " ");
+    steps.push({ tool: raw.tool, label, arguments: isPlainObject(raw.arguments) ? raw.arguments : {} });
   }
   const answer =
     typeof value.answer === "string" && value.answer.trim() && value.answer.length <= 1500
@@ -288,23 +286,13 @@ export function acceptableLocalReply(text: string): boolean {
 
 // One pipeline call returning the assistant's text, or null on any failure. The chat template returns the
 // full conversation as message objects; the last entry is the new reply.
-async function generate(
-  system: string,
-  history: { role: string; text: string }[],
-  message: string,
+async function generateRaw(
+  messages: { role: string; content: string }[],
   maxNewTokens: number,
   temperature: number,
 ): Promise<string | null> {
   if (state !== "ready" || !generator) return null;
   try {
-    const messages = [
-      { role: "system", content: system },
-      ...history.slice(-MAX_HISTORY).map((m) => ({
-        role: m.role === "assistant" ? "assistant" : "user",
-        content: m.text.slice(0, 1200),
-      })),
-      { role: "user", content: message },
-    ];
     const out = (await generator(messages, {
       max_new_tokens: maxNewTokens,
       do_sample: true,
@@ -320,6 +308,30 @@ async function generate(
     console.warn("[local-chat] generation failed:", error);
     return null;
   }
+}
+
+const toChatMessages = (history: { role: string; text: string }[]) =>
+  history.slice(-MAX_HISTORY).map((m) => ({
+    role: m.role === "assistant" ? "assistant" : "user",
+    content: m.text.slice(0, 1200),
+  }));
+
+async function generate(
+  system: string,
+  history: { role: string; text: string }[],
+  message: string,
+  maxNewTokens: number,
+  temperature: number,
+): Promise<string | null> {
+  return generateRaw(
+    [
+      { role: "system", content: system },
+      ...toChatMessages(history),
+      { role: "user", content: message },
+    ],
+    maxNewTokens,
+    temperature,
+  );
 }
 
 // Returns a reply only when the model is fully loaded and produces something sane; null in every other
@@ -345,8 +357,29 @@ export async function localPlanReply(
   const discord = context.discordConnected
     ? context.discord
     : "not connected — Discord tasks must be answered with the /link instructions";
-  const text = await generate(PLAN_SYSTEM(discord, plan), history, message, PLAN_MAX_NEW_TOKENS, 0.3);
-  const parsed = text ? parseLocalPlan(text) : null;
+  const system = PLAN_SYSTEM(discord, plan);
+  const first = await generate(system, history, message, PLAN_MAX_NEW_TOKENS, 0.3);
+  let parsed = first ? parseLocalPlan(first) : null;
+  // One repair attempt before giving up: show the model its own malformed output and ask for clean JSON.
+  // Only unparseable output reaches this — a valid plan or answer is used immediately.
+  if (!parsed && first) {
+    const repair = await generateRaw(
+      [
+        { role: "system", content: system },
+        ...toChatMessages(history),
+        { role: "user", content: message },
+        { role: "assistant", content: first.slice(0, 2000) },
+        {
+          role: "user",
+          content:
+            "That response was not a valid plan or answer. Return exactly one JSON object in the required format — no prose, no markdown.",
+        },
+      ],
+      PLAN_MAX_NEW_TOKENS,
+      0.2,
+    );
+    parsed = repair ? parseLocalPlan(repair) : null;
+  }
   if (!parsed) return null;
   if (parsed.type === "answer" && !acceptableLocalReply(parsed.answer)) return null;
   return parsed;

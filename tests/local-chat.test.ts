@@ -58,7 +58,7 @@ describe("parseLocalPlan", () => {
     assert.equal(plan?.type, "answer")
   })
 
-  it("rejects unknown tools, empty steps and malformed calls", () => {
+  it("rejects unknown tools, empty steps and non-object steps", () => {
     assert.equal(parseLocalPlan("not json at all"), null)
     assert.equal(parseLocalPlan("{}"), null)
     assert.equal(parseLocalPlan('{"type":"plan","summary":"x","steps":[]}'), null)
@@ -66,14 +66,20 @@ describe("parseLocalPlan", () => {
       parseLocalPlan('{"type":"plan","summary":"x","steps":[{"tool":"rm_rf","label":"x","arguments":{}}]}'),
       null,
     )
-    assert.equal(
-      parseLocalPlan('{"type":"plan","summary":"x","steps":[{"tool":"discord_send_message","label":"","arguments":{}}]}'),
-      null,
+    assert.equal(parseLocalPlan('{"type":"plan","summary":"x","steps":["discord_send_message"]}'), null)
+  })
+
+  it("fixes trivial sloppiness instead of rejecting the plan", () => {
+    const plan = parseLocalPlan(
+      '{"type":"plan","summary":"x","steps":[{"tool":"discord_send_message"},{"tool":"discord_list_channels","label":"","arguments":"junk"}]}',
     )
-    assert.equal(
-      parseLocalPlan('{"type":"plan","summary":"x","steps":[{"tool":"discord_send_message","label":"x"}]}'),
-      null,
-    )
+    assert.equal(plan?.type, "plan")
+    if (plan?.type === "plan") {
+      assert.equal(plan.steps[0].label, "send message")
+      assert.deepEqual(plan.steps[0].arguments, {})
+      assert.equal(plan.steps[1].label, "list channels")
+      assert.deepEqual(plan.steps[1].arguments, {})
+    }
   })
 
   it("carries answer, todos and scratchpad on a self-contained plan", () => {
