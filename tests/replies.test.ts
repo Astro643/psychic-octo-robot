@@ -65,6 +65,37 @@ describe("chatReply", () => {
     }
   })
 
+  it("answers presence, small talk and test pings", () => {
+    for (const msg of ["you there", "you alive", "test", "testing 123", "how are you", "wyd", "lol", "nice", "ok", "never mind"]) {
+      assert.ok(chatReply(msg, ctx), msg)
+    }
+  })
+
+  it("answers ai-identity and maker questions honestly", () => {
+    assert.match(chatReply("are you a bot", ctx)!, /ai|bot/i)
+    assert.ok(chatReply("are you chatgpt", ctx))
+    assert.ok(chatReply("who built you", ctx))
+    assert.ok(chatReply("do you have feelings", ctx))
+  })
+
+  it("answers practical questions: time, limits, history, troubleshooting", () => {
+    assert.ok(chatReply("what time is it", ctx))
+    assert.ok(chatReply("what day is today", ctx))
+    assert.ok(chatReply("what can't you do", ctx))
+    assert.ok(chatReply("where do i see my runs", ctx))
+    assert.ok(chatReply("my task failed", ctx))
+    assert.ok(chatReply("how many runs do i have left", ctx))
+    assert.ok(chatReply("do you sleep", ctx))
+    assert.ok(chatReply("how long do tasks take", ctx))
+  })
+
+  it("answers server and browsing questions from context", () => {
+    assert.match(chatReply("which server am i on", ctx)!, /Test Guild/)
+    assert.match(chatReply("which server am i on", noDiscord)!, /\/link/)
+    assert.match(chatReply("can you browse the web", { discord: "not connected", plan: "Trial" })!, /browser|browse/i)
+    assert.match(chatReply("can you browse the web", { discord: "not connected", plan: "Free" })!, /trial/i)
+  })
+
   it("returns null for ambiguous or long messages", () => {
     assert.equal(chatReply("hmm", ctx), null)
     assert.equal(chatReply("hey can you also check if the bot is online and maybe restart it if not", ctx), null)

@@ -84,6 +84,143 @@ const RULES: ReplyRule[] = [
     ],
   },
   {
+    match: isOnly(/^(you there|you alive|anyone there|you ok(ay)?|u there|is this thing on|is this working|can you hear me|you awake|still there)[\s!.,?]*$/),
+    variants: () => [
+      "yep, i'm here — what's up",
+      "still here. what do you need?",
+      "loud and clear",
+    ],
+  },
+  {
+    match: isOnly(/^(how are you|how'?s it going|how are u|you good|you okay|hows it hanging|what'?s good|wyd)[\s!.,?]*$/),
+    variants: () => [
+      "i'm good — what do you need?",
+      "running smooth. you?",
+      "all good on my end. hit me with a task or just vibing",
+    ],
+  },
+  {
+    match: isOnly(/^(test(ing)?|test test|testing 123|1 2 3|mic check)[\s!.,?]*$/),
+    variants: () => [
+      "loud and clear",
+      "yep, receiving you",
+      "test passed — what's next",
+    ],
+  },
+  {
+    match: isOnly(/^(lol+|lmao+|haha+|hehe+|nice+|cool+|wow+|bet+|aight|ok(ay)?|k+|yes+|yeah+|yep+|nope+|nah+|sure+|maybe+|facts|real|based|fr|ong)[\s!.,?]*$/),
+    variants: () => [
+      "👍",
+      "lol fair",
+      "say less",
+      "word",
+      "cool cool",
+      "noted",
+    ],
+  },
+  {
+    match: isOnly(/^(never ?mind|nvm|forget it|actually nvm|forget about it|disregard|mb|my bad)[\s!.,?]*$/),
+    variants: () => [
+      "all good — i'm here if you need anything",
+      "no worries, what's next",
+      "cool, hmu when you're ready",
+    ],
+  },
+  {
+    match: isOnly(/^(who (made|built|created|designed|owns) you|who'?s your (creator|developer|maker|owner)|who do you (work for|belong to)|what company (made|built) you)[\s!.,?]*$/),
+    variants: () => [
+      "the controller team built me — i just run the discord tasks. what do you need?",
+      "my creators keep me running — i'm the discord automation part. what can i do for you?",
+    ],
+  },
+  {
+    match: isOnly(/^(are you (a |an )?(ai|bot|robot|human|real|chatgpt|gpt|gemini|claude|llm|language model)|are you sentient|do you have feelings|are you alive)[\s!.,?]*$/),
+    variants: () => [
+      "yeah, i'm an ai — specifically controller, your discord automation bot. what do you need done?",
+      "ai through and through — no feelings, just tasks. what are we running?",
+      "full ai, zero chill. i automate discord servers — that's the job.",
+    ],
+  },
+  {
+    match: has(/(what('s| is) the (time|date|day)|what day is (it|today)|what('s| is) (the )?day|what year is it|what time is it|current time|what'?s today)/),
+    variants: () => {
+      const now = new Date();
+      const time = now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+      const day = now.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
+      return [
+        `it's ${time} on ${day} where the server's clock sits`,
+        `${day}, ${time}. the discord servers probably agree`,
+      ];
+    },
+  },
+  {
+    match: has(/(do you sleep|are you always on|are you awake|do you ever sleep|when do you sleep)/),
+    variants: () => [
+      "i don't sleep — message me whenever. runs keep going even if you close the tab",
+      "always on. i only exist when you poke me though, so philosophically i'm more nap-than-sleep",
+    ],
+  },
+  {
+    match: has(/(what can you not do|what can't you do|your (limits|limitations|weaknesses)|what are you bad at|disadvantages)/),
+    variants: (ctx) => [
+      `honest limits: i need your discord linked to touch a server, risky stuff always waits for your approval, and ${ctx.plan === "Free" ? "free plan caps runs and has no browser automation" : "runs still have daily caps"}. beyond that i mostly just need a clear request.`,
+      "i can't do anything outside your linked server or without you approving destructive steps. otherwise — pretty broad. what were you thinking of?",
+    ],
+  },
+  {
+    match: has(/(how long (do|does|will) (tasks|runs|it) take|how fast|task speed|run speed)/),
+    variants: () => [
+      "simple stuff is seconds, browser automation can take minutes — the plan card shows every step before anything runs, so you always know what's coming",
+      "depends on the task — a channel create is instant, a browse-and-report job takes a bit. you approve first so there's no surprise wait",
+    ],
+  },
+  {
+    match: has(/(where (do|can) i see (my )?(runs|results|history|tasks)|task history|my past runs|where are my requests)/),
+    variants: () => [
+      "task tab keeps your recent runs — status, every step, outputs, the whole trail. chat's just for talking",
+      "everything you've run lives in the task tab — finished, failed, waiting on approval, all of it",
+    ],
+  },
+  {
+    match: has(/(which server|what server|my server name|what('s| is) my (server|guild)|server i('m| am) (on|in))/),
+    variants: (ctx) =>
+      ctx.discord === "not connected"
+        ? [
+            "you're not linked to a server yet — run /link in your discord and paste the code in the task tab",
+            "no server linked rn. /link in your server gets you a code to paste here",
+          ]
+        : [
+            `you're on ${ctx.discord.replace(/^connected \((.*)\)$/, "$1")} — that's the only server i can touch`,
+            `${ctx.discord.replace(/^connected \((.*)\)$/, "$1")} is your linked server. i stay in my lane`,
+          ],
+  },
+  {
+    match: has(/(can you (browse|search|google|look up|access) (the )?(web|internet|online)|do you have internet|web browsing|headless browser)/),
+    variants: (ctx) => [
+      ctx.plan === "Free"
+        ? "browser automation is trial-only on the free plan — but i can still make http requests and run shell commands. upgrade to trial on /plan if you need me browsing"
+        : "yeah — trial plan gets me a headless browser for real web tasks. i can open pages, click around, pull data",
+      "trial me = i can browse the web in a sandboxed browser. free me = still got http requests and shell, just no full browser",
+    ],
+  },
+  {
+    match: has(/(my (task|run|request) (failed|didn'?t work|broke|stopped|isn'?t working)|nothing happened|it (failed|broke|didn'?t work)|getting an? error|something went wrong|it'?s not working)/),
+    variants: () => [
+      "what happened? check the task tab — failed runs show which step died and why. common culprits: missing permissions, a name i couldn't match, or an approval that timed out",
+      "sorry about that — open the run in the task tab and the failing step will say why. paste me the error if it's cryptic and i'll help debug",
+      "look at the task tab first — every step's result is there. if a step failed, its output usually explains it. tell me what it says",
+    ],
+  },
+  {
+    match: has(/(how many runs|runs? (left|remaining)|usage|how much (have i|did i) use|daily (limit|cap)|hit (my|the) (limit|cap))/),
+    variants: (ctx) => [
+      ctx.plan === "Free"
+        ? "free plan is 10 runs a day — resets daily. trial's 100. the task tab shows where you stand"
+        : "trial gives you 100 runs a day — way more than anyone needs honestly. resets daily regardless",
+      "daily caps: free = 10 runs, trial = 100. usage resets every day, no rollover",
+    ],
+  },
+  {
     match: has(/(who are you|what are you|your name|what'?s your name|introduce yourself)/),
     variants: (ctx) => [
       `i'm controller — i run tasks on your discord server. channels, roles, messages, moderation, that kind of thing. you're on the ${ctx.plan} plan rn.`,
