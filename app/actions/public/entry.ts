@@ -6,7 +6,7 @@ import {
 import { defaultResolveFrame, run } from "remix/component"
 
 // Pages whose HTML is the same for every visitor. Only these may be replayed from the HTTP cache on Back/Forward;
-// dashboard, plan, verify and the auth pages depend on who is signed in, so they always go to the network.
+// the Console address, plan, verify and the auth pages depend on who is signed in, so they always go to the network.
 const PUBLIC_PAGES = new Set(["/", "/docs", "/about", "/announcements", "/privacy", "/terms"])
 
 const publicPath = (url: string) => {
@@ -38,7 +38,8 @@ run({
       // Back/Forward to a public page renders from the HTTP cache. Safari restores the saved scroll position only
       // when the destination renders immediately, and a network round trip is what it was missing.
       fetch(url, init) {
-        const replay = navigationType === "traverse" && PUBLIC_PAGES.has(publicPath(url))
+        // "?console" asks for a signed-in area, so it always goes to the network.
+        const replay = navigationType === "traverse" && PUBLIC_PAGES.has(publicPath(url)) && !new URL(url).searchParams.has("console")
         return fetch(url, replay ? { ...init, cache: "force-cache" } : init)
       },
       // Cross-fade page navigations with a same-document view transition, unless the visitor prefers less motion.

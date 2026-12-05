@@ -1,5 +1,6 @@
 import type { PageMeta } from "../lib/page.ts"
 import { CONSOLE, Layout, PREFETCH } from "../ui/chrome.tsx"
+import { CONSOLE_PATH } from "../ui/paths.ts"
 
 export const meta: PageMeta = {
   title: "About · Controller",
@@ -14,7 +15,7 @@ export function AboutPage() {
         <h1>About</h1>
         <p class="lead">Why I built Controller, what I put first, and what comes next.</p>
         <div class="cta">
-          <a class="btn btn-primary" href="/dashboard" {...CONSOLE}>Open Console</a>
+          <a class="btn btn-primary" href={CONSOLE_PATH} {...CONSOLE}>Open Console</a>
           <a class="btn" href="/docs" {...PREFETCH}>Read the docs</a>
         </div>
       </div>
@@ -36,7 +37,7 @@ export function AboutPage() {
         <ul>
           <li>
             <b>You approve the risky steps.</b> Deleting channels or roles, kicking or banning members, changing
-            permissions and data-changing HTTP requests pause until you approve them.
+            permissions and any HTTP request pause until you approve them.
           </li>
           <li>
             <b>Checked and capped.</b> Discord inputs are validated before they are sent, the tools only act on the one

@@ -3,7 +3,6 @@ import { describe, it } from "remix/test"
 
 import { fastLanePlan, hasConjunction, maskQuotes, splitClauses, type GuildEntities } from "../app/lib/fastlane.ts"
 import { findUnknownReferences, nameMap, unknownReferenceMessage } from "../app/lib/plan-check.ts"
-import { analyzePrompt, coachPrompt, EXAMPLE_PROMPTS } from "../app/lib/prompt-coach.ts"
 import { describeCall } from "../app/lib/tool-rules.ts"
 import type { AgentToolCall } from "../app/lib/agent-tools.ts"
 
@@ -131,47 +130,5 @@ describe("readable approval cards", () => {
   })
   it("falls back to the bare ID when the name is unknown", () => {
     assert.equal(describeCall(call("discord_kick_member", { user_id: "555555555555555555" }), nameMap(entities)), "kick member (user: 555555555555555555)")
-  })
-})
-
-describe("prompt coach", () => {
-  const levels = (text: string) => analyzePrompt(text).notes.map((n) => `${n.level}:${n.text.slice(0, 24)}`)
-  it("asks for a request when empty", () => {
-    assert.equal(analyzePrompt("   ").notes[0].level, "warn")
-  })
-  it("warns about mass mentions", () => {
-    assert.ok(analyzePrompt("send hello to #general and ping @everyone").notes.some((n) => n.level === "warn" && n.text.includes("@everyone")))
-  })
-  it("warns about bulk destructive requests and says approval will be needed", () => {
-    const { notes, approvals } = analyzePrompt("delete all channels")
-    assert.ok(notes.some((n) => n.level === "warn" && n.text.includes("Bulk")))
-    assert.ok(approvals.includes("Deleting a channel"))
-  })
-  it("asks for a name and for the message in quotes", () => {
-    assert.ok(analyzePrompt("make a channel for news").notes.some((n) => n.text.includes("called")))
-    assert.ok(analyzePrompt("send hello world to #general").notes.some((n) => n.text.includes("quotes")))
-  })
-  it("flags pronouns with nothing to point at, but not when a target is named", () => {
-    assert.ok(analyzePrompt("delete it").notes.some((n) => n.text.includes("point at")))
-    assert.ok(!analyzePrompt("delete it from #general").notes.some((n) => n.text.includes("point at")))
-  })
-  it("does not count quoted commas as extra actions", () => {
-    assert.ok(!levels('send "Welcome, everyone, to the server" to #general').some((l) => l.includes("actions detected")))
-  })
-  it("names the steps an instant-lane request would run, without running anything", async () => {
-    const result = await coachPrompt("delete the channel old-news", entities)
-    assert.ok(result.instantPlan?.[0].includes("#old-news (111111111111111113)") || result.instantPlan?.[0].includes("111111111111111113"), String(result.instantPlan))
-    assert.ok(result.approvals.includes("Deleting a channel"))
-  })
-  it("does not name a guess as how it read the request", async () => {
-    const result = await coachPrompt("hmm maybe do the thing", entities)
-    assert.equal(result.reading?.label, "unclear")
-  })
-  it("has example prompts that the coach itself finds no warnings in", () => {
-    for (const group of EXAMPLE_PROMPTS) {
-      for (const prompt of group.prompts) {
-        assert.ok(!analyzePrompt(prompt).notes.some((n) => n.level === "warn"), prompt)
-      }
-    }
   })
 })

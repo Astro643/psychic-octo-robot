@@ -18,7 +18,6 @@ import {
   deleteDiscordConnection,
   discordLinkFor,
   getRun,
-  listRecentRuns,
   OPERATOR_USER_ID,
   peekLinkCode,
   requestRunCancel,
@@ -27,8 +26,7 @@ import {
 } from "../lib/db.ts"
 import { resolveRunControl, startAgentRun } from "../lib/runner.ts"
 import { chatReply } from "../lib/replies.ts"
-import { toRunSummary } from "../lib/frames.ts"
-import type { RunSummary, SystemStatus } from "../lib/frames.ts"
+import type { SystemStatus } from "../lib/frames.ts"
 
 const MAX_PROMPT = 5000
 const MAX_HISTORY = 8
@@ -367,14 +365,6 @@ export async function systemStatus(): Promise<SystemStatus> {
     statusInFlight = null
   })
   return statusInFlight
-}
-
-// The signed-in user's recent runs for the dashboard frame. The operator's bearer key has no run history of its own.
-export async function recentRunsFor(request: Request): Promise<RunSummary[] | Response> {
-  const actor = await actorOrDeny(request)
-  if (actor instanceof Response) return actor
-  if (actor === "agent") return []
-  return (await listRecentRuns(actor.id)).map(toRunSummary)
 }
 
 export async function publicStatus() {

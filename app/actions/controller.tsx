@@ -17,18 +17,17 @@ import {
   signupIpAllowed,
 } from "../lib/db.ts"
 import { deleteAccount, deleteRunHistory } from "../lib/account-data.ts"
-import { coachPrompt, type CoachResult } from "../lib/prompt-coach.ts"
 import { fetchGuildEntities } from "../lib/fastlane.ts"
 import { discordConfigured, inviteUrl } from "../lib/discord.ts"
 import { SettingsPage, meta as settingsMeta } from "../pages/settings.tsx"
 import { WelcomePage, meta as welcomeMeta } from "../pages/welcome.tsx"
 import { mailConfigured } from "../lib/mail.ts"
 import { auth, sendVerificationForUser } from "../lib/auth.ts"
-import { canClaimTrial, dailyRunLimit, effectivePlan, planKind, sandboxSecondsPerDay } from "../lib/tier.ts"
+import { canClaimTrial, effectivePlan, planKind } from "../lib/tier.ts"
 import { routes } from "../routes.ts"
+import { CONSOLE_PATH } from "../ui/paths.ts"
 import { AboutPage, meta as aboutMeta } from "../pages/about.tsx"
 import { AnnouncementsPage, meta as announcementsMeta } from "../pages/announcements.tsx"
-import { DashboardPage, meta as dashboardMeta } from "../pages/dashboard.tsx"
 import { DocsPage, meta as docsMeta } from "../pages/docs.tsx"
 import { ForgotPage, meta as forgotMeta } from "../pages/forgot.tsx"
 import { HomePage, meta as homeMeta } from "../pages/home.tsx"
@@ -43,7 +42,6 @@ import { VerifyPage, meta as verifyMeta } from "../pages/verify.tsx"
 import { Document } from "./document.tsx"
 import { handleDiscordInteraction } from "../lib/discord.ts"
 import { ForgotForm, LoginForm, PlanForm, ResetPasswordForm, SignupForm, parseSafe, restoredText } from "../lib/forms.ts"
-import { RecentRuns } from "../ui/recent-runs.tsx"
 import { StatusCard } from "../ui/status-card.tsx"
 import { clientIp, safeNextPath, windowLimiter } from "../lib/net.ts"
 import * as serverActions from "./server.tsx"
@@ -64,7 +62,7 @@ function verificationRequired() {
 }
 
 // Where a signed-in user belongs: plan first, then email verification.
-function postAuthPath(user: SessionUser, fallback = "/dashboard") {
+function postAuthPath(user: SessionUser, fallback = CONSOLE_PATH) {
   if (!effectivePlan(user)) return "/plan"
   if (verificationRequired() && !user.emailVerified) return "/verify"
   return fallback
@@ -102,7 +100,7 @@ function authError(error: unknown, fallback: string) {
 const safeNext = (raw: unknown) => safeNextPath(raw)
 
 // The login and signup forms only carry a ?next= value when it isn't the default landing page.
-const nextParam = (next: string) => (next === "/dashboard" ? undefined : next)
+const nextParam = (next: string) => (next === CONSOLE_PATH ? undefined : next)
 
 // The form posts below call Better Auth directly, which skips the rate limiter on its own HTTP routes, so the
 // throttling is done here. All of it is per process (run a single instance) and fails closed to a slower response,
@@ -136,7 +134,6 @@ const NOTICES: Record<string, string> = {
 }
 const noticeFor = (url: URL) => NOTICES[url.searchParams.get("n") ?? ""]
 
-const coachLimiter = windowLimiter(60_000)
 const exportLimiter = windowLimiter(10 * 60_000)
 
 function accountPlan(user: SessionUser): "trial" | "free" {
@@ -151,35 +148,15 @@ async function renderWelcome(
   extra: { notice?: string; error?: string; status?: number } = {},
 ) {
   const url = new URL(context.request.url)
-  const draft = (url.searchParams.get("draft") ?? "").slice(0, 3000)
   const link = await discordLinkFor(user.id).catch(() => null)
-  let coach: CoachResult | null = null
-  if (draft.trim()) {
-    if (coachLimiter.count(user.id) < 30) {
-      coachLimiter.hit(user.id)
-      const entities = link ? await fetchGuildEntities(link.guild_id).catch(() => null) : null
-      coach = await coachPrompt(draft, entities)
-    } else {
-      extra.error = "You're checking requests quickly. Wait a moment and try again."
-    }
-  }
-  const kind = planKind(user) ?? "free"
   return context.render(
     <Document meta={welcomeMeta}>
       <WelcomePage
         email={user.email ?? ""}
-        plan={accountPlan(user)}
-        trialEndsAt={user.trialEndsAt ? new Date(user.trialEndsAt).toISOString() : null}
-        needsVerification={verificationRequired() && !user.emailVerified}
         guildName={link ? (link.guild_name ?? "your server") : null}
         discordConfigured={discordConfigured()}
         inviteUrl={discordConfigured() ? inviteUrl() : null}
-        runCount={await countRunsFor(user.id).catch(() => 0)}
-        runsPerDay={dailyRunLimit(kind)}
-        sandboxMinutes={Math.round(sandboxSecondsPerDay(kind) / 60)}
         onboarded={await isOnboarded(user.id)}
-        draft={draft}
-        coach={coach}
         notice={extra.notice ?? noticeFor(url)}
         error={extra.error}
       />
@@ -270,11 +247,6 @@ export default createController(routes, {
     async framesStatus(context) {
       return context.render(<StatusCard status={await serverActions.systemStatus()} />)
     },
-    async framesRuns(context) {
-      const runs = await serverActions.recentRunsFor(context.request)
-      if (runs instanceof Response) return runs
-      return context.render(<RecentRuns runs={runs} />)
-    },
     async loginView(context) {
       const user = await requireUser(context.request)
       if (user) return redirect(postAuthPath(user), 303)
@@ -315,7 +287,7 @@ export default createController(routes, {
         })
         const u = result.response.user as SessionUser
         failedLoginsByEmail.reset(email)
-        return authRedirect(next === "/dashboard" ? postAuthPath(u) : next, result.headers)
+        return authRedirect(next === CONSOLE_PATH ? postAuthPath(u) : next, result.headers)
       } catch (error) {
         failedLoginsByIp.hit(ip)
         failedLoginsByEmail.hit(email)
@@ -423,7 +395,7 @@ export default createController(routes, {
         return renderError("Your trial has already been used — the Free plan is still available.")
       }
       if (current === plan) {
-        return redirect("/dashboard", 303)
+        return redirect(CONSOLE_PATH, 303)
       }
       try {
         const ok = await setUserPlan(user.id, plan)
@@ -436,14 +408,14 @@ export default createController(routes, {
       }
       // First plan choice triggers the verification email (when mail is set up).
       if (verificationRequired() && !user.emailVerified && user.email) {
-        await sendVerificationForUser(user.email, "/dashboard")
+        await sendVerificationForUser(user.email, CONSOLE_PATH)
         return context.render(
           <Document meta={verifyMeta}>
             <VerifyPage email={user.email} sent />
           </Document>,
         )
       }
-      return redirect("/dashboard", 303)
+      return redirect(CONSOLE_PATH, 303)
     },
     async verifyView(context) {
       const user = await requireUser(context.request)
@@ -459,7 +431,7 @@ export default createController(routes, {
       const user = await requireUser(context.request)
       if (!user) return redirect("/login", 303)
       if (user.email && !user.emailVerified && allowOnce(verifyMailByUser, user.id, VERIFY_MAIL_LIMIT)) {
-        await sendVerificationForUser(user.email, "/dashboard")
+        await sendVerificationForUser(user.email, CONSOLE_PATH)
       }
       return context.render(
         <Document meta={verifyMeta}>
@@ -553,7 +525,7 @@ export default createController(routes, {
       if (user instanceof Response) return user
       // "Finish setup" and "Skip for now" both mean the guide has been seen; it stays reachable from the Console.
       await markOnboarded(user.id).catch((error) => console.error("onboarding flag failed:", error))
-      return redirect("/dashboard", 303)
+      return redirect(CONSOLE_PATH, 303)
     },
     async welcomeLink(context) {
       const user = await accountUser(context.request, "/welcome")
@@ -633,25 +605,16 @@ export default createController(routes, {
         return redirect("/", 303)
       }
     },
-    async dashboard(context) {
-      const user = await requireUser(context.request)
-      if (!user) return redirect("/login?next=/dashboard", 303)
-      const plan = effectivePlan(user)
-      if (!plan) return redirect("/plan", 303)
-      if (verificationRequired() && !user.emailVerified) return redirect("/verify", 303)
-      // First time here: the guide comes before the Console. Both buttons on it end the redirect.
-      if (!(await isOnboarded(user.id))) return redirect("/welcome", 303)
-      return context.render(
-        <Document meta={dashboardMeta}>
-          <DashboardPage
-            email={user.email}
-            plan={plan}
-            trialEndsAt={user.trialEndsAt ? new Date(user.trialEndsAt).toISOString() : null}
-          />
-        </Document>,
-      )
-    },
-    home(context) {
+    async home(context) {
+      // The Console opens over the home page. Asking for it needs the same things a signed-in area does.
+      if (new URL(context.request.url).searchParams.has("console")) {
+        const user = await requireUser(context.request)
+        if (!user) return redirect("/login?next=" + encodeURIComponent(CONSOLE_PATH), 303)
+        const path = postAuthPath(user)
+        if (path !== CONSOLE_PATH) return redirect(path, 303)
+        // First time here: the walkthrough comes before the Console. Finishing or skipping it ends the redirect.
+        if (!(await isOnboarded(user.id))) return redirect("/welcome", 303)
+      }
       return context.render(<Document meta={homeMeta}><HomePage /></Document>)
     },
     privacy(context) {

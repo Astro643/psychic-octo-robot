@@ -1,8 +1,6 @@
-// The sandbox provider allows a limited number of sandboxes at once (one, on the current plan), but many people
-// can be running tasks. Giving everyone the same sandbox would let one person see or break another's work, and the
-// network rules (Free is restricted, Trial is open) are fixed per sandbox. So each run keeps its own sandbox and the
-// runs take turns: a run holds a slot while it is using the shell, gives it up after a short idle gap or a maximum
-// hold, and its sandbox is torn down when it does. Waiting runs are served fairly by person, not by who asked most.
+// Limits how many runs may hold a scarce, billed resource at once (today: Steel browser sessions, see `steelGate`
+// in agent-tools.ts). A run holds a slot while it is using it, gives it up after a short idle gap or a maximum
+// hold, and `evict` releases what it held. Waiting runs are served fairly by person, not by who asked most.
 // No imports, so it can be tested with fake timers.
 
 export interface GateOptions {

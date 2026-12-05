@@ -6,6 +6,7 @@ import { routes } from "../routes.ts"
 import { Logo } from "./logo.tsx"
 import { Console } from "./console.tsx"
 import { NavProgress } from "./nav-progress.tsx"
+import { CONSOLE_PATH } from "./paths.ts"
 
 export const PREFETCH = { "data-rmx-prefetch": "intent" } as const
 
@@ -60,7 +61,7 @@ function DefaultRail() {
         infrastructure <span class="dim">for Discord.</span>
       </p>
       <p class="rail-text">Agents plan it, workflows run it, your bot does it.</p>
-      <a class="rail-link" href="/dashboard" {...CONSOLE}>
+      <a class="rail-link" href={CONSOLE_PATH} {...CONSOLE}>
         Open Console <span aria-hidden="true">↗</span>
       </a>
     </>
@@ -99,7 +100,7 @@ export function Layout(handle: Handle<LayoutProps>) {
               <a href="/" data-nav="" {...PREFETCH}>Home</a>
               <a href="/docs" data-nav="" {...PREFETCH}>Docs</a>
               <a href="/about" data-nav="" {...PREFETCH}>About</a>
-              <a class="nav-cta" href="/dashboard" {...CONSOLE}>
+              <a class="nav-cta" href={CONSOLE_PATH} {...CONSOLE}>
                 Open Console <span aria-hidden="true">↗</span>
               </a>
             </nav>

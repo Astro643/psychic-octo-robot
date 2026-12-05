@@ -29,12 +29,12 @@ async function plan(prompt: string) {
 
 describe("safeNextPath", () => {
   it("keeps ordinary same-site paths", () => {
-    assert.equal(safeNextPath("/dashboard"), "/dashboard")
+    assert.equal(safeNextPath("/?console=1"), "/?console=1")
     assert.equal(safeNextPath("/docs#api"), "/docs#api")
   })
   it("refuses anything that can leave the site", () => {
     for (const bad of ["//evil.test", "/\\evil.test", "/\\/evil.test", "https://evil.test", "evil", "/a\nb", "/a\u0000b", 42, null]) {
-      assert.equal(safeNextPath(bad), "/dashboard", String(bad))
+      assert.equal(safeNextPath(bad), "/?console=1", String(bad))
     }
   })
 })

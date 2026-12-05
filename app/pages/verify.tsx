@@ -2,6 +2,7 @@ import type { Handle } from "remix/component"
 
 import type { PageMeta } from "../lib/page.ts"
 import { SubmitButton } from "../ui/submit-button.tsx"
+import { CONSOLE_PATH } from "../ui/paths.ts"
 
 export const meta: PageMeta = {
   title: "Verify your email · Controller",
@@ -47,7 +48,7 @@ export function VerifyPage(handle: Handle<VerifyPageProps>) {
             <SubmitButton buttonClass="btn btn-primary" label="Resend verification email" pendingLabel="Sending…" />
           </form>
           <p class="auth-alt">
-            <a href="/dashboard">{"I've verified — continue"}</a>
+            <a href={CONSOLE_PATH}>{"I've verified — continue"}</a>
           </p>
         </section>
       </main>
