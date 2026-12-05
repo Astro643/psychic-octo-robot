@@ -2,6 +2,8 @@ import { clientEntry, css, on, ref } from "remix/component"
 import type { Handle } from "remix/component"
 
 import { api, reason, store } from "./client.ts"
+import { chatReply } from "../lib/replies.ts"
+import { localChatReply, warmLocalChat } from "./local-chat.ts"
 
 const LABELS: Record<string, string> = {
   awaiting_approval: "Approval required",
@@ -395,6 +397,9 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
   let discord: DiscordStatus = { connected: false, configured: true }
   let discordLoaded = false
   let discordFailed = false
+  // The signed-in user's plan, captured from the session check when the Console opens. The local
+  // template tier needs it for plan-aware replies; until it is known the server path answers instead.
+  let userPlan: string | null = null
   let codeDraft = ""
   let codeError = ""
   let linking = false
@@ -491,11 +496,15 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
           return
         }
         isOpen = true
+        const plan = (data as { user?: { plan?: unknown } } | undefined)?.user?.plan
+        userPlan = typeof plan === "string" ? plan : null
         returnTo = document.activeElement instanceof HTMLElement ? document.activeElement : null
         document.documentElement.style.overflow = "hidden"
         refresh()
         scrollDown()
         loadDiscord()
+        // A signed-in user with idle time is exactly who the local model download is for.
+        warmLocalChat()
         setTimeout(focusInput, 30)
       })
       .catch(() => {
@@ -626,6 +635,25 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
     refresh()
     scrollDown()
     try {
+      // Tier 1: the deterministic template layer, same one the server runs first — instant and free.
+      // It needs the live Discord/plan context, so it only answers once both are known.
+      if (discordLoaded && userPlan !== null) {
+        const canned = chatReply(text, {
+          discord: discord.connected ? `connected (${discord.guild?.name ?? "Discord server"})` : "not connected",
+          plan: userPlan === "trial" ? "Trial" : userPlan === "free" ? "Free" : "none",
+        })
+        if (canned) {
+          pushAssistant(canned)
+          return
+        }
+      }
+      // Tier 2: the local browser model — casual chat the templates can't predict. Only when it is fully
+      // loaded and returns a sane reply; everything else falls through to the server model.
+      const local = await localChatReply(text, history)
+      if (local) {
+        pushAssistant(local)
+        return
+      }
       const r = await api<{ reply?: string; task?: string | null }>("/api/controller/chat", {
         body: { message: text, history },
         timeout: SLOW_API_MS,
