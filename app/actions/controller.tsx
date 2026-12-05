@@ -605,6 +605,10 @@ export default createController(routes, {
         return redirect("/", 303)
       }
     },
+    async dashboard() {
+      // The dashboard page is gone; the Console overlay replaced it. Keep old links and bookmarks working.
+      return redirect(CONSOLE_PATH, 303)
+    },
     async home(context) {
       // The Console opens over the home page. Asking for it needs the same things a signed-in area does.
       if (new URL(context.request.url).searchParams.has("console")) {
