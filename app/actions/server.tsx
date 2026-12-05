@@ -484,26 +484,25 @@ export async function discordStatus(context: { request: Request }) {
   }
 }
 
-export async function discordLink(context: { request: Request }) {
-  const actor = await actorOrDeny(context.request)
-  if (actor instanceof Response) return actor
-  if (actor === "agent") {
-    return Response.json({ detail: "Sign in with an account to link a server." }, { status: 400 })
-  }
+export type LinkOutcome =
+  | { ok: true; guildId: string; guildName: string }
+  | { ok: false; status: number; detail: string }
+
+// Links the person's account to the server that issued `rawCode`. Shared by the Console API and the welcome guide's
+// form, so both enforce the same wrong-code limit and the same "the bot must already be in that server" check.
+export async function linkServerWithCode(userId: string, rawCode: unknown): Promise<LinkOutcome> {
   if (!discordConfigured()) {
-    return Response.json({ detail: "Discord linking isn't set up on this server yet." }, { status: 503 })
+    return { ok: false, status: 503, detail: "Discord linking isn't set up on this server yet." }
   }
-  if (linkFails.count(actor.id) >= LINK_FAIL_LIMIT) {
-    return Response.json({ detail: "Too many wrong codes. Wait a few minutes and run /link again." }, { status: 429 })
+  if (linkFails.count(userId) >= LINK_FAIL_LIMIT) {
+    return { ok: false, status: 429, detail: "Too many wrong codes. Wait a few minutes and run /link again." }
   }
+  const code = normalizeCode(rawCode)
+  if (!code) return { ok: false, status: 400, detail: "Enter the 6-letter code from /link, like DGF-GFJ." }
 
-  const body = await readJson(context.request)
-  const code = normalizeCode(body.code)
-  if (!code) return Response.json({ detail: "Enter the 6-letter code from /link, like DGF-GFJ." }, { status: 400 })
-
-  const invalid = () => {
-    linkFails.hit(actor.id)
-    return Response.json({ detail: "That code is wrong or has expired. Run /link in your server for a new one." }, { status: 404 })
+  const invalid = (): LinkOutcome => {
+    linkFails.hit(userId)
+    return { ok: false, status: 404, detail: "That code is wrong or has expired. Run /link in your server for a new one." }
   }
 
   try {
@@ -512,17 +511,29 @@ export async function discordLink(context: { request: Request }) {
     // The bot must actually be in the server before it is linked. Checked before the code is used up, so a
     // missing bot doesn't cost the person their code.
     const guild = await fetchBotGuild(pending.guild_id)
-    if (!guild.ok) return Response.json({ detail: guild.detail }, { status: 409 })
+    if (!guild.ok) return { ok: false, status: 409, detail: guild.detail }
     const used = await consumeLinkCode(code)
     if (!used) return invalid()
-    await saveDiscordConnection(actor.id, used.guild_id, guild.name, used.discord_user_id)
-    linkFails.reset(actor.id)
+    await saveDiscordConnection(userId, used.guild_id, guild.name, used.discord_user_id)
+    linkFails.reset(userId)
     void announceLink(guild.systemChannelId)
-    return Response.json({ connected: true, guild: { id: used.guild_id, name: guild.name } })
+    return { ok: true, guildId: used.guild_id, guildName: guild.name }
   } catch (error) {
     console.error("discord link failed:", error)
-    return Response.json({ detail: "Could not link that server right now." }, { status: 503 })
+    return { ok: false, status: 503, detail: "Could not link that server right now." }
   }
+}
+
+export async function discordLink(context: { request: Request }) {
+  const actor = await actorOrDeny(context.request)
+  if (actor instanceof Response) return actor
+  if (actor === "agent") {
+    return Response.json({ detail: "Sign in with an account to link a server." }, { status: 400 })
+  }
+  const body = await readJson(context.request)
+  const outcome = await linkServerWithCode(actor.id, body.code)
+  if (!outcome.ok) return Response.json({ detail: outcome.detail }, { status: outcome.status })
+  return Response.json({ connected: true, guild: { id: outcome.guildId, name: outcome.guildName } })
 }
 
 export async function discordUnlink(context: { request: Request }) {

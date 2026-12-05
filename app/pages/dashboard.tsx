@@ -44,6 +44,10 @@ export function DashboardPage(handle: Handle<DashboardPageProps>) {
                 : ""}
               {" · "}
               <a href="/plan">{"change plan"}</a>
+              {" · "}
+              <a href="/welcome">{"setup guide"}</a>
+              {" · "}
+              <a href="/settings">{"settings"}</a>
             </p>
           </div>
           <p class="mono" style={{ color: "var(--faint)", fontSize: "13px" }}>

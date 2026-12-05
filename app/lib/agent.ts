@@ -1,5 +1,6 @@
 import { discordScore } from "./gate.ts";
 import { classifyIntent } from "./intent.ts";
+import { findUnknownReferences, unknownReferenceMessage } from "./plan-check.ts";
 import { FASTLANE_INTENTS, HAS_CONJUNCTION, fastlaneThreshold, fastLanePlan, type GuildEntities } from "./fastlane.ts";
 import { modalGenerateJson, modalLlmEnabled, specialistGenerateJson, specialistLlmEnabled } from "./modal-llm.ts";
 import { knowledgeFacts } from "./knowledge.ts";
@@ -247,15 +248,20 @@ export async function generateAgentPlan(
   if (opts?.discordConnected === false) system += NO_DISCORD_NOTE;
   const meta = { intent: intent.label, intentConfidence: intent.confidence, gateScore };
   const specialist = await trySpecialist(request, system, discordDomain, parseAgentPlan);
-  if (specialist) {
-    return specialist.type === "plan"
-      ? { ...specialist, prompt, route: "specialist", ...meta }
-      : specialist;
+  const modelResult =
+    specialist ?? (await generateValidated(request, system, parseAgentPlan));
+  if (modelResult.type !== "plan") return modelResult;
+  const plan: AgentPlan = { ...modelResult, prompt, route: specialist ? "specialist" : "main", ...meta };
+  // A model can write an ID that looks right and exists nowhere. Check every channel and role against the live
+  // server now, so the person gets a question instead of a failure halfway through a run.
+  if (opts?.guildEntities) {
+    const entities = await opts.guildEntities();
+    if (entities) {
+      const unknown = findUnknownReferences(plan.steps, entities);
+      if (unknown.length) return { type: "answer", answer: unknownReferenceMessage(unknown) };
+    }
   }
-  const response = await generateValidated(request, system, parseAgentPlan);
-  return response.type === "plan"
-    ? { ...response, prompt, route: "main", ...meta }
-    : response;
+  return plan;
 }
 
 // One agent turn in a single call: the model chooses the next tool or the

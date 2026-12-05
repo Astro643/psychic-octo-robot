@@ -58,10 +58,13 @@ const DDL = [
       plan text,
       "trialUsed" boolean NOT NULL DEFAULT false,
       "trialEndsAt" timestamptz,
+      "onboardedAt" timestamptz,
       "createdAt" timestamptz NOT NULL DEFAULT now(),
       "updatedAt" timestamptz NOT NULL DEFAULT now()
     )
   `,
+  // Added after launch: existing databases get the column here, new ones from the CREATE above.
+  `ALTER TABLE "user" ADD COLUMN IF NOT EXISTS "onboardedAt" timestamptz`,
   `    CREATE TABLE IF NOT EXISTS "session" (
       id text PRIMARY KEY,
       "expiresAt" timestamptz NOT NULL,
@@ -323,6 +326,83 @@ export async function createRunWithinLimit(
     if ((counted.rows?.[0]?.n ?? 0) >= limit) return false
     await tx.create(runs, { id, user_id: userId, kind, prompt, plan: asJson(plan ?? null) })
     return true
+  })
+}
+
+// ---- Onboarding and personal data -----------------------------------------------------------------------------
+
+// A failed lookup counts as "done": a database hiccup must never trap someone in the welcome guide.
+export async function isOnboarded(userId: string): Promise<boolean> {
+  try {
+    const rows = await select<{ done: boolean }>(
+      sql`SELECT ("onboardedAt" IS NOT NULL) AS done FROM "user" WHERE id = ${userId}`,
+    )
+    return rows.length === 0 ? true : rows[0].done
+  } catch {
+    return true
+  }
+}
+
+export async function markOnboarded(userId: string) {
+  await db.exec(sql`UPDATE "user" SET "onboardedAt" = COALESCE("onboardedAt", now()) WHERE id = ${userId}`)
+}
+
+export async function countRunsFor(userId: string): Promise<number> {
+  const rows = await select<{ n: number }>(sql`SELECT count(*)::int AS n FROM runs WHERE user_id = ${userId}`)
+  return rows[0]?.n ?? 0
+}
+
+export async function activeRunIdsFor(userId: string): Promise<string[]> {
+  const rows = await select<{ id: string }>(
+    sql`SELECT id FROM runs WHERE user_id = ${userId} AND status IN ('processing', 'awaiting_approval')`,
+  )
+  return rows.map((row) => row.id)
+}
+
+// Deletes the person's run history (prompts, plans, step logs and results). Runs that are still going are kept
+// unless the caller has already cancelled them. Returns how many rows went.
+export async function deleteFinishedRunsFor(userId: string): Promise<number> {
+  const rows = await select<{ id: string }>(sql`
+    DELETE FROM runs
+    WHERE user_id = ${userId} AND status NOT IN ('processing', 'awaiting_approval')
+    RETURNING id
+  `)
+  return rows.length
+}
+
+export interface PersonalExport {
+  account: Record<string, unknown> | null
+  discord: Record<string, unknown> | null
+  runs: Record<string, unknown>[]
+}
+
+// Everything stored about one person that they could reasonably ask for. Run state (the raw model conversation) is
+// left out; the plan, steps and result are what the person saw.
+export async function exportPersonalData(userId: string): Promise<PersonalExport> {
+  const account = await select(sql`
+    SELECT id, email, name, "emailVerified", plan, "trialUsed", "trialEndsAt", "onboardedAt", "createdAt"
+    FROM "user" WHERE id = ${userId}
+  `)
+  const discord = await select(sql`
+    SELECT guild_id, guild_name, linked_by, created_at FROM discord_connections WHERE user_id = ${userId}
+  `)
+  const runRows = await select(sql`
+    SELECT id, kind, status, prompt, plan, result, created_at, updated_at
+    FROM runs WHERE user_id = ${userId} ORDER BY created_at DESC LIMIT 1000
+  `)
+  return { account: account[0] ?? null, discord: discord[0] ?? null, runs: runRows }
+}
+
+// Removes the account and everything keyed to it, in one transaction. Sessions and linked login accounts go with
+// the user row (ON DELETE CASCADE). Anything still running must be cancelled first (see account-data.ts).
+export async function deleteAccountData(userId: string, email: string): Promise<void> {
+  await db.transaction(async (tx) => {
+    await tx.exec(sql`DELETE FROM runs WHERE user_id = ${userId}`)
+    await tx.exec(sql`DELETE FROM discord_connections WHERE user_id = ${userId}`)
+    await tx.exec(sql`DELETE FROM sandbox_usage WHERE user_id = ${userId}`)
+    // Email-verification and password-reset tokens: keyed by the address or carrying the user id.
+    await tx.exec(sql`DELETE FROM verification WHERE identifier = ${email} OR value = ${userId}`)
+    await tx.exec(sql`DELETE FROM "user" WHERE id = ${userId}`)
   })
 }
 

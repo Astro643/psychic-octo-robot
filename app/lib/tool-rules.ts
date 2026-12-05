@@ -72,7 +72,7 @@ function permissionNote(value: string): string {
 
 // What the approval card shows. Built from the real tool and arguments, never from the model's own wording
 // (call.label), so injected content can't dress up a ban as something harmless.
-export function describeCall(call: AgentToolCall): string {
+export function describeCall(call: AgentToolCall, names?: Record<string, string>): string {
   const args = call.arguments ?? {};
   const text = (key: string, max = 80) =>
     typeof args[key] === "string" || typeof args[key] === "number" ? String(args[key]).slice(0, max) : "";
@@ -105,7 +105,9 @@ export function describeCall(call: AgentToolCall): string {
       const value = text(key);
       if (!value) return "";
       const note = key === "permissions" || key === "allow" || key === "deny" ? permissionNote(value) : "";
-      return `${key.replace(/_id$/, "")}: ${value}${note}`;
+      // IDs mean nothing to a person: show the real name next to them when it is known.
+      const known = key.endsWith("_id") ? names?.[value] : undefined;
+      return `${key.replace(/_id$/, "")}: ${known ? `${known} (${value})` : value}${note}`;
     })
     .filter(Boolean);
   return details.length ? `${action} (${details.join(", ")})` : action;

@@ -29,6 +29,33 @@ export function fastlaneThreshold(intent: string): number {
 
 // Shared conjunction detector — a prompt containing these may be multi-step.
 export const HAS_CONJUNCTION = /\b(?:and|then|also)\b|,/i;
+
+// Text inside double quotes is the person's message, not instructions: "rules and regs, please" must not be read as
+// two actions. Quoted spans are blanked out (same length, so positions still line up) before looking for "and",
+// "then", "also" or a comma. Single quotes are not treated as quotes, since an apostrophe would pair with a later
+// one and hide a real "and" in between; an odd number of double quotes means no masking at all.
+export function maskQuotes(text: string): string {
+  const marks = text.match(/["“”]/g)?.length ?? 0;
+  if (marks === 0 || marks % 2 === 1) return text;
+  return text.replace(/"[^"]*"|“[^”]*”/g, (span) => "_".repeat(span.length));
+}
+
+export function hasConjunction(prompt: string): boolean {
+  return HAS_CONJUNCTION.test(maskQuotes(prompt));
+}
+
+// Splits a prompt into its separate actions, outside of quotes.
+export function splitClauses(prompt: string): string[] {
+  const masked = maskQuotes(prompt);
+  const parts: string[] = [];
+  let last = 0;
+  for (const m of masked.matchAll(/\s+(?:and\s+then|and|then|also)\s+|,\s*/gi)) {
+    parts.push(prompt.slice(last, m.index));
+    last = m.index + m[0].length;
+  }
+  parts.push(prompt.slice(last));
+  return parts.map((part) => part.trim()).filter(Boolean);
+}
 // Clause-level confidence can be a bit lower: each fragment is shorter and
 // the all-or-nothing rule means a wrong clause kills the whole plan anyway.
 const CLAUSE_MIN_CONFIDENCE = 0.85;
@@ -104,6 +131,24 @@ export async function fetchGuildEntities(guildId: string): Promise<GuildEntities
   }
 }
 
+// One member's display name, for approval cards. fetchGuildEntities only knows the first 100 members, so a kick or ban
+// of anyone else would otherwise show a bare ID. Best effort: null on any failure.
+export async function fetchMemberName(guildId: string, userId: string): Promise<string | null> {
+  const token = process.env.DISCORD_TOKEN;
+  if (!token || !/^\d{17,20}$/.test(guildId) || !/^\d{17,20}$/.test(userId)) return null;
+  try {
+    const res = await fetch(`https://discord.com/api/v10/guilds/${guildId}/members/${userId}`, {
+      headers: { Authorization: `Bot ${token}` },
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!res.ok) return null;
+    const m = (await res.json()) as { user?: { username?: string; global_name?: string }; nick?: string | null };
+    return m.nick || m.user?.global_name || m.user?.username || null;
+  } catch {
+    return null;
+  }
+}
+
 // ---------- helpers ----------
 
 const SNOWFLAKE = /^\d{17,20}$/;
@@ -113,6 +158,16 @@ type EntityKind = keyof Pick<GuildEntities, "channels" | "roles" | "members" | "
 
 function lower(text: string): string {
   return text.toLowerCase();
+}
+
+// The parsers match on lowercased text, but anything that becomes a VALUE (a message, a role or channel name, a
+// topic) must keep the person's own capitalization: "Welcome!" must not be posted as "welcome!". `value` is a piece
+// of the lowercased text `t`; this returns the same piece of the original `orig`. When the two cannot be lined
+// up it returns null, and the caller hands the request to the model instead of changing the person's words.
+function original(orig: string, t: string, value: string, from = 0): string | null {
+  if (orig.length !== t.length) return null;
+  const at = t.indexOf(value, from);
+  return at < 0 ? null : orig.slice(at, at + value.length);
 }
 
 // Resolve a channel/role/member/ban name or raw ID/mention to an ID.
@@ -164,7 +219,7 @@ function parseInspection(t: string): ClauseResult {
 
 const CHANNEL_NAME = "([\\w-]{1,90})";
 
-function parseChannelManagement(t: string, entities: GuildEntities | null): ClauseResult | null {
+function parseChannelManagement(t: string, entities: GuildEntities | null, orig = t): ClauseResult | null {
   // create: "create/make/add (a|an) (new) (text|voice|category|forum)? channel (called|named|as) name" or "... channel #name".
   // The name must be introduced by called/named/as or a #, and must be the end of the sentence: otherwise
   // "create a channel for announcements" would make a channel called "for", and "called gaming lounge" one called
@@ -174,7 +229,8 @@ function parseChannelManagement(t: string, entities: GuildEntities | null): Clau
     "i",
   ).exec(t);
   if (m0) {
-    const name = m0[2];
+    const name = original(orig, t, m0[2], m0.index);
+    if (!name) return null;
     const typeWord = (m0[1] ?? "text").toLowerCase();
     return clause(`Create a ${typeWord} channel #${name}`, [
       step("discord_create_channel", `Create #${name}`, { name, type: typeWord }),
@@ -186,7 +242,7 @@ function parseChannelManagement(t: string, entities: GuildEntities | null): Clau
   m = new RegExp(`rename\\s+(?:the\\s+|channel\\s+)?#?${CHANNEL_NAME}\\s*(?:channel\\s+)?(?:to|as)\\s+#?${CHANNEL_NAME}`, "i").exec(t);
   if (m) {
     const oldId = resolveEntity("channels", m[1], entities);
-    const newName = m[2];
+    const newName = original(orig, t, m[2], m.index);
     if (!oldId || !newName) return null;
     return clause(`Rename channel to #${newName}`, [
       step("discord_edit_channel", `Rename to #${newName}`, { channel_id: oldId, name: newName }),
@@ -199,7 +255,8 @@ function parseChannelManagement(t: string, entities: GuildEntities | null): Clau
   ).exec(t) ?? new RegExp(`#?${CHANNEL_NAME}\\s+topic\\s+(?:to|as)\\s+(.+)`, "i").exec(t);
   if (m) {
     const chanRaw = m[1];
-    const topic = m[2].replace(/[.\s]+$/, "").trim();
+    const topicLower = m[2].replace(/[.\s]+$/, "").trim();
+    const topic = original(orig, t, topicLower, m.index);
     const id = resolveEntity("channels", chanRaw, entities);
     if (!id || !topic || topic.length > 1024) return null;
     return clause(`Set topic of #${chanRaw}`, [
@@ -218,7 +275,7 @@ function parseChannelManagement(t: string, entities: GuildEntities | null): Clau
   return null;
 }
 
-function parseMessaging(t: string, entities: GuildEntities | null): ClauseResult | null {
+function parseMessaging(t: string, entities: GuildEntities | null, orig = t): ClauseResult | null {
   // read messages: "read/check (the) messages (in|from) #channel"
   let m = /(?:read|check|show|see|get)\s+(?:the\s+|recent\s+|last\s+)?messages?\s+(?:in|from|of)?\s*#?([\w-]+)/i.exec(t);
   if (m) {
@@ -268,18 +325,23 @@ function parseMessaging(t: string, entities: GuildEntities | null): ClauseResult
     .replace(/^["'`]+|["'`]+$/g, "")
     .trim();
   if (!content || content.length > 2000) return null;
+  // `content` was cut from the lowercased text; take the same words from what the person actually typed.
+  const exact = original(orig, t, content);
+  if (!exact) return null;
+  content = exact;
   return clause(`Send a message to #${channelName}`, [
     step("discord_send_message", `Message #${channelName}`, { channel_id: channelId, content }),
   ]);
 }
 
-function parseRoleManagement(t: string, entities: GuildEntities | null): ClauseResult | null {
+function parseRoleManagement(t: string, entities: GuildEntities | null, orig = t): ClauseResult | null {
   // rename role: "rename (the) X role to Y"
   let m = /rename\s+(?:the\s+)?([\w -]{1,60}?)\s+role\s+(?:to|as)\s+([\w -]{1,60})/i.exec(t);
   if (m) {
     if (!entities) return null;
     const roleId = resolveEntity("roles", m[1], entities);
-    const newName = m[2].replace(/\s*role\s*$/, "").trim();
+    const newNameLower = m[2].replace(/\s*role\s*$/, "").trim();
+    const newName = original(orig, t, newNameLower, m.index);
     if (!roleId || !newName) return null;
     return clause(`Rename role to ${newName}`, [
       step("discord_edit_role", `Rename role`, { role_id: roleId, name: newName }),
@@ -299,7 +361,8 @@ function parseRoleManagement(t: string, entities: GuildEntities | null): ClauseR
   // The name must follow called/named/as and end the sentence; "create a role for moderators" is left to the model.
   m = /(?:create|make)\s+(?:a\s+|an\s+|the\s+)?(?:new\s+)?role\s+(?:(?:called|named)\s+(?:as\s+)?|as\s+)([\w -]{1,80}?)\s*[.!]?\s*$/i.exec(t);
   if (m) {
-    const name = m[1].replace(/\s*role\s*$/, "").trim();
+    const nameLower = m[1].replace(/\s*role\s*$/, "").trim();
+    const name = nameLower && original(orig, t, nameLower, m.index);
     if (!name) return null;
     return clause(`Create role ${name}`, [
       step("discord_create_role", `Create role ${name}`, { name }),
@@ -347,11 +410,11 @@ function parseByIntent(
     case "inspection":
       return parseInspection(t);
     case "channel_management":
-      return parseChannelManagement(t, entities);
+      return parseChannelManagement(t, entities, text);
     case "messaging":
-      return parseMessaging(t, entities);
+      return parseMessaging(t, entities, text);
     case "role_management":
-      return parseRoleManagement(t, entities);
+      return parseRoleManagement(t, entities, text);
     case "moderation":
       return parseModeration(t, entities);
     default:
@@ -392,12 +455,12 @@ export async function fastLanePlan(
   confidence: number,
   entities: GuildEntities | null,
 ): Promise<AgentPlan | null> {
-  const hasConjunction = HAS_CONJUNCTION.test(prompt);
+  const hasMultiple = hasConjunction(prompt);
 
   // Single action — only when there's no conjunction to drop. discord_other
   // skips the confidence gate entirely and gets the ranked-grammar shot;
   // other intents still need their per-intent threshold.
-  if (!hasConjunction) {
+  if (!hasMultiple) {
     if (intent === "discord_other") {
       const alt = parseDiscordOther(prompt, entities);
       if (alt) {
@@ -415,10 +478,7 @@ export async function fastLanePlan(
 
   // Multi-step: split into clauses and require EVERY clause to parse as a
   // fast-lane intent. All-or-nothing — never emit a partial plan.
-  const clauses = prompt
-    .split(/\s+(?:and\s+then|and|then|also)\s+|,\s*/i)
-    .map((c) => c.trim())
-    .filter(Boolean);
+  const clauses = splitClauses(prompt);
   if (clauses.length < 2 || clauses.length > MAX_FASTLANE_STEPS) return null;
 
   const results: ClauseResult[] = [];

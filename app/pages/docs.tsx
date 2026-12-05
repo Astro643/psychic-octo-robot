@@ -135,7 +135,7 @@ export function DocsPage() {
           </li>
           <li>
             <b>Small footprint.</b> Finished requests, with their steps and outputs, are deleted automatically after 30
-            days.
+            days, and you can download or delete your data, or your whole account, at any time in Settings.
           </li>
         </ul>
         <p>

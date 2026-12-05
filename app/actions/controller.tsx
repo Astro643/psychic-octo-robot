@@ -1,11 +1,30 @@
+import type { RemixNode } from "remix/component"
 import { createController } from "remix/router"
 import { redirect } from "remix/response/redirect"
 
 import { assets } from "../assets.ts"
-import { deleteLinkCodesFor, insertLinkCode, recordSignupIp, setUserPlan, signupIpAllowed } from "../lib/db.ts"
+import {
+  countRunsFor,
+  deleteDiscordConnection,
+  deleteLinkCodesFor,
+  discordLinkFor,
+  exportPersonalData,
+  insertLinkCode,
+  isOnboarded,
+  markOnboarded,
+  recordSignupIp,
+  setUserPlan,
+  signupIpAllowed,
+} from "../lib/db.ts"
+import { deleteAccount, deleteRunHistory } from "../lib/account-data.ts"
+import { coachPrompt, type CoachResult } from "../lib/prompt-coach.ts"
+import { fetchGuildEntities } from "../lib/fastlane.ts"
+import { discordConfigured, inviteUrl } from "../lib/discord.ts"
+import { SettingsPage, meta as settingsMeta } from "../pages/settings.tsx"
+import { WelcomePage, meta as welcomeMeta } from "../pages/welcome.tsx"
 import { mailConfigured } from "../lib/mail.ts"
 import { auth, sendVerificationForUser } from "../lib/auth.ts"
-import { canClaimTrial, effectivePlan } from "../lib/tier.ts"
+import { canClaimTrial, dailyRunLimit, effectivePlan, planKind, sandboxSecondsPerDay } from "../lib/tier.ts"
 import { routes } from "../routes.ts"
 import { AboutPage, meta as aboutMeta } from "../pages/about.tsx"
 import { AnnouncementsPage, meta as announcementsMeta } from "../pages/announcements.tsx"
@@ -105,6 +124,104 @@ function allowOnce(limiter: ReturnType<typeof windowLimiter>, key: string, limit
   if (limiter.count(key) >= limit) return false
   limiter.hit(key)
   return true
+}
+
+
+// Flash messages travel as short codes in the URL (?n=linked), never as text, so a crafted link can't put its own
+// words on the page.
+const NOTICES: Record<string, string> = {
+  linked: "Server connected. Controller will only act on that server.",
+  unlinked: "Server disconnected.",
+  "history-deleted": "Your run history was deleted.",
+}
+const noticeFor = (url: URL) => NOTICES[url.searchParams.get("n") ?? ""]
+
+const coachLimiter = windowLimiter(60_000)
+const exportLimiter = windowLimiter(10 * 60_000)
+
+function accountPlan(user: SessionUser): "trial" | "free" {
+  return planKind(user) === "trial" ? "trial" : "free"
+}
+
+type PageContext = { request: Request; render: (node: RemixNode, init?: ResponseInit) => Response }
+
+async function renderWelcome(
+  context: PageContext,
+  user: SessionUser,
+  extra: { notice?: string; error?: string; status?: number } = {},
+) {
+  const url = new URL(context.request.url)
+  const draft = (url.searchParams.get("draft") ?? "").slice(0, 3000)
+  const link = await discordLinkFor(user.id).catch(() => null)
+  let coach: CoachResult | null = null
+  if (draft.trim()) {
+    if (coachLimiter.count(user.id) < 30) {
+      coachLimiter.hit(user.id)
+      const entities = link ? await fetchGuildEntities(link.guild_id).catch(() => null) : null
+      coach = await coachPrompt(draft, entities)
+    } else {
+      extra.error = "You're checking requests quickly. Wait a moment and try again."
+    }
+  }
+  const kind = planKind(user) ?? "free"
+  return context.render(
+    <Document meta={welcomeMeta}>
+      <WelcomePage
+        email={user.email ?? ""}
+        plan={accountPlan(user)}
+        trialEndsAt={user.trialEndsAt ? new Date(user.trialEndsAt).toISOString() : null}
+        needsVerification={verificationRequired() && !user.emailVerified}
+        guildName={link ? (link.guild_name ?? "your server") : null}
+        discordConfigured={discordConfigured()}
+        inviteUrl={discordConfigured() ? inviteUrl() : null}
+        runCount={await countRunsFor(user.id).catch(() => 0)}
+        runsPerDay={dailyRunLimit(kind)}
+        sandboxMinutes={Math.round(sandboxSecondsPerDay(kind) / 60)}
+        onboarded={await isOnboarded(user.id)}
+        draft={draft}
+        coach={coach}
+        notice={extra.notice ?? noticeFor(url)}
+        error={extra.error}
+      />
+    </Document>,
+    extra.status ? { status: extra.status } : undefined,
+  )
+}
+
+async function renderSettings(
+  context: PageContext,
+  user: SessionUser,
+  extra: { error?: string; status?: number } = {},
+) {
+  const url = new URL(context.request.url)
+  const link = await discordLinkFor(user.id).catch(() => null)
+  let notice = noticeFor(url)
+  const count = Number(url.searchParams.get("c"))
+  if (url.searchParams.get("n") === "history-deleted" && Number.isInteger(count) && count >= 0 && count < 1e7) {
+    notice = `Deleted ${count} run${count === 1 ? "" : "s"}.`
+  }
+  return context.render(
+    <Document meta={settingsMeta}>
+      <SettingsPage
+        email={user.email ?? ""}
+        plan={accountPlan(user)}
+        guildName={link ? (link.guild_name ?? "your server") : null}
+        runCount={await countRunsFor(user.id).catch(() => 0)}
+        notice={notice}
+        error={extra.error}
+      />
+    </Document>,
+    extra.status ? { status: extra.status } : undefined,
+  )
+}
+
+// Signed-in, with a plan chosen, for the account pages. Email verification is not required to read or delete your
+// own data.
+async function accountUser(request: Request, path: string): Promise<SessionUser | Response> {
+  const user = await requireUser(request)
+  if (!user) return redirect(`/login?next=${path}`, 303)
+  if (!effectivePlan(user)) return redirect("/plan", 303)
+  return user
 }
 
 export default createController(routes, {
@@ -426,12 +543,104 @@ export default createController(routes, {
         return redirect("/", 303)
       }
     },
+    async welcomeView(context) {
+      const user = await accountUser(context.request, "/welcome")
+      if (user instanceof Response) return user
+      return renderWelcome(context, user)
+    },
+    async welcomeAction(context) {
+      const user = await accountUser(context.request, "/welcome")
+      if (user instanceof Response) return user
+      // "Finish setup" and "Skip for now" both mean the guide has been seen; it stays reachable from the Console.
+      await markOnboarded(user.id).catch((error) => console.error("onboarding flag failed:", error))
+      return redirect("/dashboard", 303)
+    },
+    async welcomeLink(context) {
+      const user = await accountUser(context.request, "/welcome")
+      if (user instanceof Response) return user
+      const form = await context.request.formData().catch(() => null)
+      const outcome = await serverActions.linkServerWithCode(user.id, form?.get("code"))
+      if (outcome.ok) return redirect("/welcome?n=linked#connect", 303)
+      return renderWelcome(context, user, { error: outcome.detail, status: outcome.status })
+    },
+    async settingsView(context) {
+      const user = await accountUser(context.request, "/settings")
+      if (user instanceof Response) return user
+      return renderSettings(context, user)
+    },
+    async settingsExport(context) {
+      const user = await accountUser(context.request, "/settings")
+      if (user instanceof Response) return user
+      if (!allowOnce(exportLimiter, user.id, 5)) {
+        return renderSettings(context, user, { error: "You've downloaded your data a few times just now. Try again in a few minutes.", status: 429 })
+      }
+      const data = await exportPersonalData(user.id)
+      return new Response(JSON.stringify({ exportedAt: new Date().toISOString(), ...data }, null, 2), {
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          "content-disposition": 'attachment; filename="controller-data.json"',
+          "cache-control": "no-store",
+        },
+      })
+    },
+    async settingsUnlink(context) {
+      const user = await accountUser(context.request, "/settings")
+      if (user instanceof Response) return user
+      await deleteDiscordConnection(user.id)
+      return redirect("/settings?n=unlinked", 303)
+    },
+    async settingsDeleteRuns(context) {
+      const user = await accountUser(context.request, "/settings")
+      if (user instanceof Response) return user
+      const form = await context.request.formData().catch(() => null)
+      if (form?.get("confirm") !== "yes") {
+        return renderSettings(context, user, { error: "Tick the box to confirm.", status: 400 })
+      }
+      const removed = await deleteRunHistory(user.id)
+      return redirect(`/settings?n=history-deleted&c=${removed}`, 303)
+    },
+    async settingsDeleteAccount(context) {
+      const user = await accountUser(context.request, "/settings")
+      if (user instanceof Response) return user
+      const form = await context.request.formData().catch(() => null)
+      const password = form?.get("password")
+      const email = (user.email ?? "").toLowerCase()
+      if (form?.get("confirm") !== "DELETE" || typeof password !== "string" || !password) {
+        return renderSettings(context, user, { error: "Enter your password and type DELETE to confirm.", status: 400 })
+      }
+      // Re-checking the password stops a borrowed or left-open session from deleting the account, and it shares
+      // the login throttle so this form can't be used to guess passwords.
+      if (failedLoginsByEmail.count(email) >= LOGIN_EMAIL_LIMIT) {
+        return renderSettings(context, user, { error: "Too many wrong attempts. Wait a few minutes and try again.", status: 429 })
+      }
+      try {
+        await auth.api.signInEmail({ body: { email, password } })
+      } catch {
+        failedLoginsByEmail.hit(email)
+        return renderSettings(context, user, { error: "That password isn't right.", status: 400 })
+      }
+      failedLoginsByEmail.reset(email)
+      try {
+        await deleteAccount(user.id, email)
+      } catch (error) {
+        console.error("account deletion failed:", error)
+        return renderSettings(context, user, { error: "Could not delete the account right now. Nothing was removed; try again.", status: 503 })
+      }
+      try {
+        const result = await auth.api.signOut({ headers: context.request.headers, returnHeaders: true })
+        return authRedirect("/", result.headers)
+      } catch {
+        return redirect("/", 303)
+      }
+    },
     async dashboard(context) {
       const user = await requireUser(context.request)
       if (!user) return redirect("/login?next=/dashboard", 303)
       const plan = effectivePlan(user)
       if (!plan) return redirect("/plan", 303)
       if (verificationRequired() && !user.emailVerified) return redirect("/verify", 303)
+      // First time here: the guide comes before the Console. Both buttons on it end the redirect.
+      if (!(await isOnboarded(user.id))) return redirect("/welcome", 303)
       return context.render(
         <Document meta={dashboardMeta}>
           <DashboardPage

@@ -9,6 +9,8 @@ import {
   type AgentToolCall,
   type AgentToolResult,
 } from "./agent-tools.ts"
+import { fetchGuildEntities, fetchMemberName } from "./fastlane.ts"
+import { nameMap } from "./plan-check.ts"
 import { generateAgentTurn, MAX_AGENT_TURNS, type AgentMessage, type AgentPlan } from "./agent.ts"
 import { endRunBox, warmRunBox } from "./box.ts"
 import { effectivePlan, planKind } from "./tier.ts"
@@ -103,14 +105,41 @@ const sameCall = (a: AgentToolCall, b: AgentToolCall) => a.tool === b.tool && st
 // Waits for the owner to approve or reject a destructive tool call. The pending
 // call and its decision live in the runs.approval column so a restart resumes
 // the wait instead of losing it.
-async function awaitApproval(runId: string, call: AgentToolCall): Promise<"approved" | "rejected" | "cancelled"> {
+// Real channel, role and member names for an approval card, so it reads "kick @alex (1234…)" instead of a bare ID.
+// Best effort: any failure just means the card shows IDs, as before.
+async function namesForCard(userId: string, call: AgentToolCall): Promise<Record<string, string>> {
+  try {
+    const guildId = (await discordLinkFor(userId))?.guild_id
+    if (!guildId) return {}
+    const entities = await fetchGuildEntities(guildId)
+    const names = entities ? nameMap(entities) : {}
+    // Only the first 100 members are known up front; look the target up directly when it is someone else.
+    const args = (call.arguments ?? {}) as Record<string, unknown>
+    for (const key of ["user_id", "target_id"]) {
+      const id = args[key]
+      if (typeof id === "string" && !names[id]) {
+        const name = await fetchMemberName(guildId, id)
+        if (name) names[id] = `@${name}`
+      }
+    }
+    return names
+  } catch {
+    return {}
+  }
+}
+
+async function awaitApproval(
+  runId: string,
+  call: AgentToolCall,
+  userId: string,
+): Promise<"approved" | "rejected" | "cancelled"> {
   const current = await getRun(runId)
   const existing = current?.approval as ApprovalInfo | null
   if (!existing?.call || !sameCall(existing.call, call)) {
     const approval: ApprovalInfo = {
       token: crypto.randomUUID(),
       tool: call.tool,
-      label: describeCall(call),
+      label: describeCall(call, await namesForCard(userId, call)),
       call,
     }
     await setRunApproval(runId, approval)
@@ -256,7 +285,7 @@ async function runAgent(runId: string) {
       await saveRunState(runId, state)
 
       if (requiresApproval(call.tool, call.arguments, approvalContext())) {
-        const decision = await awaitApproval(runId, call)
+        const decision = await awaitApproval(runId, call, run.user_id)
         if (decision === "cancelled") {
           await finishRun(runId, "cancelled", { summary: plan.summary, steps: state.steps, answer: "Cancelled by the user." })
           return

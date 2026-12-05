@@ -114,7 +114,7 @@ export function PrivacyPage() {
           </li>
           <li>Expired sessions and expired verification and password-reset tokens are deleted automatically.</li>
           <li>The hashed sign-up counter entries are deleted automatically after 24 hours.</li>
-          <li>Your account details are kept until you ask us to delete your account.</li>
+          <li>Your account details are kept until you delete your account, which you can do yourself in Settings.</li>
           <li>
             Your browser keeps a list of your last 50 requests and your last 40 chat messages in its local
             storage. They stay on your device, and you can clear them any time in your browser settings.
@@ -130,9 +130,12 @@ export function PrivacyPage() {
 
         <h2>Your choices</h2>
         <p>
-          You can stop all Discord activity at any time by removing the bot from your server. To ask what is held about
-          you, or to have your account and request history deleted, contact us using the details below; otherwise
-          request history is removed automatically after 30 days.
+          In Settings you can download everything we hold about you as a JSON file, delete your request history,
+          disconnect your Discord server, and delete your account. Deleting your account removes your account
+          details, request history, server connection and sign-in sessions, and cancels anything still running.
+          You can also stop all Discord activity at any time by removing the bot from your server. For anything
+          Settings does not cover, contact us using the details below. Otherwise request history is removed
+          automatically after 30 days.
         </p>
 
         <h2>Children</h2>

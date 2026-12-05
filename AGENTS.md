@@ -160,3 +160,21 @@ not query the database because Prisma Postgres bills per query).
   output is capped as it streams.
 - Form posts (`/login`, `/plan`, ...) get the same Origin check as the Console API; login failures, password-reset
   and verification emails are throttled in `controller.tsx` (Better Auth's own limiter does not see these calls).
+
+## Onboarding, coach and data controls
+- `/welcome` (`pages/welcome.tsx`): new accounts are redirected here from `/dashboard` until `user."onboardedAt"` is
+  set ("Finish setup" and "Skip for now" both set it). It is server-rendered with plain forms: the checklist is live,
+  the link-code form posts to `/welcome/link` (same `linkServerWithCode` as the Console API), and the prompt coach is
+  a GET form (`?draft=`), so it needs no client script. Flash messages are short codes in the URL (`?n=linked`),
+  never text.
+- `lib/prompt-coach.ts`: `analyzePrompt` is a pure wording check; `coachPrompt` adds the intent reading and, when the
+  instant lane can handle the draft, the exact steps it would run. It never executes anything. Add a rule there, with
+  a test in `tests/onboarding.test.ts`, when a wording mistake keeps causing bad runs.
+- `/settings`: export (`/settings/export`), disconnect server, delete run history, delete account (password + typing
+  DELETE; shares the login throttle). All deletion goes through `lib/account-data.ts`, which cancels running runs and
+  shuts down their sandbox first. `deleteAccountData` is one transaction; sessions and login accounts cascade from the
+  `user` row. If you add a table keyed by user, add it to `deleteAccountData` and to `exportPersonalData`.
+- `lib/plan-check.ts`: model-written plans are checked against the live server (channels and roles) before the person
+  sees them; approval cards show real names via `nameMap`/`fetchMemberName`.
+- Fast lane keeps the person's capitalization for message text and names (`original()` in `fastlane.ts`), and quoted
+  text is masked before looking for "and"/"then"/commas (`maskQuotes`).
