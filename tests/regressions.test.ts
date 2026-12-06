@@ -23,8 +23,7 @@ const entities: GuildEntities = {
 }
 
 async function plan(prompt: string) {
-  const intent = classifyIntent(prompt)
-  return fastLanePlan(prompt, intent.label, intent.confidence, entities)
+  return fastLanePlan(prompt, classifyIntent(prompt), entities)
 }
 
 describe("safeNextPath", () => {

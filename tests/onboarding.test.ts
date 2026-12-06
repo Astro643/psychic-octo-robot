@@ -27,7 +27,8 @@ const entities: GuildEntities = {
 const call = (tool: string, args: Record<string, unknown>) => ({ tool, label: "x", arguments: args }) as AgentToolCall
 const args = (plan: { steps: AgentToolCall[] } | null) => plan?.steps.map((s) => `${s.tool}${JSON.stringify(s.arguments)}`).join(" + ") ?? null
 // Parser tests force a high confidence so they test the grammar, not the classifier.
-const parse = (label: string, prompt: string) => fastLanePlan(prompt, label, 1, entities)
+const parse = (label: string, prompt: string) =>
+  fastLanePlan(prompt, { label, confidence: 1, probabilities: { [label]: 1 } }, entities)
 
 describe("the fast lane keeps the person's own words", () => {
   it("posts a message with its original capitalization and punctuation", async () => {

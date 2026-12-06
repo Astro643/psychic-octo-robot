@@ -9,7 +9,7 @@
 // classified + parsed independently. ALL clauses must parse cleanly or the
 // whole prompt falls through — partial plans are never emitted.
 
-import { classifyIntent } from "./intent.ts";
+import { classifyIntent, type IntentResult } from "./intent.ts";
 import type { AgentPlan } from "./agent.ts";
 import type { AgentToolCall } from "./agent-tools.ts";
 
@@ -58,7 +58,6 @@ export function splitClauses(prompt: string): string[] {
 }
 // Clause-level confidence can be a bit lower: each fragment is shorter and
 // the all-or-nothing rule means a wrong clause kills the whole plan anyway.
-const CLAUSE_MIN_CONFIDENCE = 0.85;
 const MAX_FASTLANE_STEPS = 4;
 
 // Intents the fast lane can execute deterministically.
@@ -192,29 +191,33 @@ function resolveEntity(kind: EntityKind, raw: string, entities: GuildEntities, e
 interface ClauseResult {
   summary: string;
   steps: AgentToolCall[];
+  // Past-tense report of what the clause did — becomes the run's answer, so
+  // a fully-fastlane run finishes with zero model calls (runner uses it only
+  // when every step succeeded).
+  done?: string;
 }
 
 function step(tool: AgentToolCall["tool"], label: string, args: Record<string, unknown>): AgentToolCall {
   return { tool, label, arguments: args };
 }
 
-function clause(summary: string, steps: AgentToolCall[]): ClauseResult {
-  return { summary, steps };
+function clause(summary: string, steps: AgentToolCall[], done?: string): ClauseResult {
+  return { summary, steps, done };
 }
 
 // ---------- slot grammars (each: lowercased text + entities → steps|null) ----------
 
 function parseInspection(t: string): ClauseResult {
   if (/\b(role|roles|mod|vip|permission)/.test(t)) {
-    return clause("List server roles", [step("discord_list_roles", "List server roles", {})]);
+    return clause("List server roles", [step("discord_list_roles", "List server roles", {})], "Listed the server roles");
   }
   if (/\b(member|members|who|people|user|users|online)/.test(t)) {
-    return clause("List server members", [step("discord_list_members", "List server members", {})]);
+    return clause("List server members", [step("discord_list_members", "List server members", {})], "Listed the server members");
   }
   if (/\b(channel|channels|category|categories)/.test(t)) {
-    return clause("List channels", [step("discord_list_channels", "List channels", {})]);
+    return clause("List channels", [step("discord_list_channels", "List channels", {})], "Listed the channels");
   }
-  return clause("Inspect the server", [step("discord_get_guild", "Inspect the server", {})]);
+  return clause("Inspect the server", [step("discord_get_guild", "Inspect the server", {})], "Checked the server");
 }
 
 const CHANNEL_NAME = "([\\w-]{1,90})";
@@ -234,7 +237,7 @@ function parseChannelManagement(t: string, entities: GuildEntities | null, orig 
     const typeWord = (m0[1] ?? "text").toLowerCase();
     return clause(`Create a ${typeWord} channel #${name}`, [
       step("discord_create_channel", `Create #${name}`, { name, type: typeWord }),
-    ]);
+    ], `Created the ${typeWord} channel #${name}`);
   }
   let m: RegExpExecArray | null;
   if (!entities) return null;
@@ -246,7 +249,7 @@ function parseChannelManagement(t: string, entities: GuildEntities | null, orig 
     if (!oldId || !newName) return null;
     return clause(`Rename channel to #${newName}`, [
       step("discord_edit_channel", `Rename to #${newName}`, { channel_id: oldId, name: newName }),
-    ]);
+    ], `Renamed the channel to #${newName}`);
   }
   // topic: "set/change/update the topic of #x to Y" / "set #x topic to Y"
   m = new RegExp(
@@ -261,7 +264,7 @@ function parseChannelManagement(t: string, entities: GuildEntities | null, orig 
     if (!id || !topic || topic.length > 1024) return null;
     return clause(`Set topic of #${chanRaw}`, [
       step("discord_edit_channel", `Topic #${chanRaw}`, { channel_id: id, topic }),
-    ]);
+    ], `Set the topic of #${chanRaw}`);
   }
   // delete: "delete (the) #name channel" / "delete channel #name"
   m = new RegExp(`(?:delete|remove)\\s+(?:the\\s+)?(?:channel\\s+)?#?${CHANNEL_NAME}\\s*(?:channel)?`, "i").exec(t);
@@ -270,7 +273,7 @@ function parseChannelManagement(t: string, entities: GuildEntities | null, orig 
     if (!id) return null;
     return clause(`Delete channel #${m[1]}`, [
       step("discord_delete_channel", `Delete #${m[1]}`, { channel_id: id }),
-    ]);
+    ], `Deleted channel #${m[1]}`);
   }
   return null;
 }
@@ -284,7 +287,7 @@ function parseMessaging(t: string, entities: GuildEntities | null, orig = t): Cl
     if (!id) return null;
     return clause(`Read recent messages in #${m[1]}`, [
       step("discord_read_messages", `Read #${m[1]}`, { channel_id: id }),
-    ]);
+    ], `Read recent messages in #${m[1]}`);
   }
   // send: "send|post|say|tell|drop|announce|share <content> (in|to) #channel"
   m = /(?:send|post|say|tell|drop|announce|share|message)\b(.*)/i.exec(t);
@@ -331,7 +334,7 @@ function parseMessaging(t: string, entities: GuildEntities | null, orig = t): Cl
   content = exact;
   return clause(`Send a message to #${channelName}`, [
     step("discord_send_message", `Message #${channelName}`, { channel_id: channelId, content }),
-  ]);
+  ], `Sent a message to #${channelName}`);
 }
 
 function parseRoleManagement(t: string, entities: GuildEntities | null, orig = t): ClauseResult | null {
@@ -345,7 +348,7 @@ function parseRoleManagement(t: string, entities: GuildEntities | null, orig = t
     if (!roleId || !newName) return null;
     return clause(`Rename role to ${newName}`, [
       step("discord_edit_role", `Rename role`, { role_id: roleId, name: newName }),
-    ]);
+    ], `Renamed the role to ${newName}`);
   }
   // delete role: "delete/remove (the) X role"
   m = /(?:delete|remove)\s+(?:the\s+)?([\w -]{1,60}?)\s+role\b/i.exec(t);
@@ -355,7 +358,7 @@ function parseRoleManagement(t: string, entities: GuildEntities | null, orig = t
     if (!roleId) return null;
     return clause(`Delete role ${m[1]}`, [
       step("discord_delete_role", `Delete role`, { role_id: roleId }),
-    ]);
+    ], `Deleted the role`);
   }
   // create role: "create/make (a|an) (new) role (called|named) X"
   // The name must follow called/named/as and end the sentence; "create a role for moderators" is left to the model.
@@ -366,9 +369,30 @@ function parseRoleManagement(t: string, entities: GuildEntities | null, orig = t
     if (!name) return null;
     return clause(`Create role ${name}`, [
       step("discord_create_role", `Create role ${name}`, { name }),
-    ]);
+    ], `Created the role ${name}`);
   }
   if (!entities) return null;
+  const userToken = "(<@!?\\d{17,20}>|@?[\\w.-]+|\\d{17,20})";
+  // remove role from member: "remove the vip role from @x" / "take away the vip role from trollface"
+  m = new RegExp(`(?:remove|take)\\s+(?:away\\s+)?(?:the\\s+|a\\s+|an\\s+)?([\\w -]{1,60}?)\\s+role\\s+from\\s+${userToken}`, "i").exec(t);
+  let userRaw = m?.[2];
+  let roleRaw = m?.[1];
+  if (!m) {
+    // "remove @x's vip role" / "take away trollface's admin role"
+    m = new RegExp(`(?:remove|take)\\s+(?:away\\s+)?${userToken}'?s?\\s+(?:the\\s+|a\\s+|an\\s+)?([\\w -]{1,60}?)\\s+role\\b`, "i").exec(t);
+    if (m) {
+      userRaw = m[1];
+      roleRaw = m[2];
+    }
+  }
+  if (m && userRaw && roleRaw) {
+    const userId = resolveEntity("members", userRaw, entities);
+    const roleId = resolveEntity("roles", roleRaw, entities);
+    if (!userId || !roleId) return null;
+    return clause(`Remove role from member`, [
+      step("discord_remove_member_role", "Remove role", { user_id: userId, role_id: roleId }),
+    ], `Removed the role from the member`);
+  }
   // assign: "give|add @user the X role" / "give @user role X"
   m = /(?:give|add|assign)\s+(?:the\s+)?(<@!?\d{17,20}>|@?[\w.-]+|\d{17,20})\s+(?:the\s+|a\s+|an\s+)?([\w -]{1,60}?)\s+role\b/i.exec(t);
   if (!m) return null;
@@ -377,10 +401,10 @@ function parseRoleManagement(t: string, entities: GuildEntities | null, orig = t
   if (!userId || !roleId) return null;
   return clause(`Add role to member`, [
     step("discord_add_member_role", "Add role", { user_id: userId, role_id: roleId }),
-  ]);
+  ], `Added the role to the member`);
 }
 
-function parseModeration(t: string, entities: GuildEntities | null): ClauseResult | null {
+function parseModeration(t: string, entities: GuildEntities | null, orig = t): ClauseResult | null {
   const m = /\b(ban|kick|unban)\b\s*(?:the\s+|user\s+|member\s+)?(<@!?\d{17,20}>|@?[\w.-]+|\d{17,20})/i.exec(t);
   if (!m) return null;
   const action = m[1].toLowerCase();
@@ -392,13 +416,62 @@ function parseModeration(t: string, entities: GuildEntities | null): ClauseResul
   if (!userId) return null;
   const tool = action === "ban" ? "discord_ban_member" : action === "kick" ? "discord_kick_member" : "discord_unban_member";
   const args: Record<string, unknown> = { user_id: userId };
-  if (action === "ban") args.delete_message_seconds = 0;
+  if (action === "ban") {
+    args.delete_message_seconds = 0;
+    // "ban @x for spamming" / "ban @x because of raids" — the reason rides
+    // along on the approval card. Anything after the member that isn't a
+    // for/because clause means the sentence continues ("ban @x and kick @y"
+    // never reaches here — clauses split first), so only a clean tail parses.
+    const rest = t.slice(m.index + m[0].length);
+    const tailFrom = m.index + m[0].length + (rest.length - rest.trimStart().length);
+    const tail = rest.trim();
+    const reasonMatch = /^for\s+(.+?)\s*$/.exec(tail) ?? /^because\s+(?:of\s+)?(.+?)\s*$/.exec(tail);
+    if (reasonMatch) {
+      const reasonLower = reasonMatch[1].replace(/[.\s]+$/, "").trim();
+      const reason = original(orig, t, reasonLower, tailFrom);
+      if (!reason || reason.length > 512) return null;
+      args.reason = reason;
+    } else if (tail) {
+      return null; // trailing words we don't understand — let the model see it
+    }
+  }
+  const pastTense: Record<string, string> = { ban: "Banned", kick: "Kicked", unban: "Unbanned" };
   return clause(`${action[0].toUpperCase() + action.slice(1)} member`, [
     step(tool, `${action} member`, args),
-  ]);
+  ], `${pastTense[action]} the member`);
 }
 
 // ---------- entry ----------
+
+// Intents with a slot grammar that can self-validate a clause. inspection is
+// deliberately absent: its catch-all would "parse" anything, so it only runs
+// as the classifier's confident top label, never as a vote.
+const GRAMMAR_INTENTS = ["messaging", "channel_management", "role_management", "moderation"] as const;
+
+// A grammar match is itself strong evidence — the regexes are strict and
+// entity resolution never guesses — so the vote floor is near zero. The
+// classifier's probabilities only decide WHICH grammar tries first when
+// several could match; they no longer gate whether grammars run at all.
+const GRAMMAR_VOTE_FLOOR = 0.02;
+
+// Cheap Discord-cue pre-filter for the caller: text that mentions Discord
+// objects or actions gets a fast-lane attempt even when the classifier is
+// unsure or wrong. Grammars still have to parse — this only opens the door.
+const DISCORD_CUE =
+  /#|@|\b(?:discord|server|guild|channel|channels|role|roles|member|members|ban|banned|kick|unban|mod|vip|announce|message|messages|topic|nickname)\b/i;
+
+export function hasDiscordCue(prompt: string): boolean {
+  return DISCORD_CUE.test(prompt);
+}
+
+// The classifier's probability that the text is about something the grammars
+// cover — used to decide whether a fast-lane attempt is worth making at all.
+export function discordIntentSignal(intent: IntentResult): number {
+  return Math.max(
+    ...(GRAMMAR_INTENTS.map((label) => intent.probabilities[label] ?? 0)),
+    intent.label === "discord_other" ? intent.confidence : 0,
+  );
+}
 
 function parseByIntent(
   text: string,
@@ -416,34 +489,81 @@ function parseByIntent(
     case "role_management":
       return parseRoleManagement(t, entities, text);
     case "moderation":
-      return parseModeration(t, entities);
+      return parseModeration(t, entities, text);
     default:
       return null;
   }
 }
 
-// discord_other means "Discord-ish but the classifier couldn't pick an
-// action". Rather than giving up, try each slot grammar in probability
-// order — a grammar match is itself strong evidence, so a low floor is
-// enough. inspection is excluded: its catch-all would match anything.
-const DISCORD_OTHER_FLOOR = 0.05;
-const DISCORD_OTHER_ORDER = ["messaging", "channel_management", "role_management", "moderation"] as const;
-
-function parseDiscordOther(text: string, entities: GuildEntities | null): ClauseResult | null {
-  const ci = classifyIntent(text);
-  const ranked = [...DISCORD_OTHER_ORDER].sort(
-    (a, b) => (ci.probabilities[b] ?? 0) - (ci.probabilities[a] ?? 0),
+// Grammar vote: try each parseable intent's slot grammar in classifier-
+// probability order and return the first that parses cleanly. Replaces the
+// old discord_other-only fallback — now ANY label (chat, other, a confident
+// but wrong call) still gets its grammars shot, so the fast lane and the
+// classifier genuinely work together instead of the classifier gatekeeping
+// the grammars.
+function grammarVote(text: string, intent: IntentResult, entities: GuildEntities | null): ClauseResult | null {
+  const ranked = [...GRAMMAR_INTENTS].sort(
+    (a, b) => (intent.probabilities[b] ?? 0) - (intent.probabilities[a] ?? 0),
   );
-  for (const intent of ranked) {
-    if ((ci.probabilities[intent] ?? 0) < DISCORD_OTHER_FLOOR) break;
-    const parsed = parseByIntent(text, intent, entities);
+  // The floor only applies when the classifier actually gave grammar intents
+  // some mass. With no signal at all (degenerate probabilities), try every
+  // grammar in canonical order — a strict parse is proof enough.
+  const hasSignal = ranked.some((label) => (intent.probabilities[label] ?? 0) >= GRAMMAR_VOTE_FLOOR);
+  for (const label of ranked) {
+    if (hasSignal && (intent.probabilities[label] ?? 0) < GRAMMAR_VOTE_FLOOR) break;
+    const parsed = parseByIntent(text, label, entities);
     if (parsed) return parsed;
   }
   return null;
 }
 
-// Returns a complete AgentPlan for high-confidence, slot-clean intents —
-// single or multi-step; null means "not mine" → model cascade.
+// One clause's deterministic shot: a confident top label gets its grammar
+// first (including inspection's catch-all, which is safe at high confidence),
+// then the vote covers everything else.
+function parseClause(text: string, intent: IntentResult, entities: GuildEntities | null): ClauseResult | null {
+  if (FASTLANE_INTENTS.has(intent.label) && intent.confidence >= fastlaneThreshold(intent.label)) {
+    const direct = parseByIntent(text, intent.label, entities);
+    if (direct) return direct;
+  }
+  return grammarVote(text, intent, entities);
+}
+
+// ---------- web search (no Discord needed) ----------
+
+// Leading filler stripped from a search request; the remainder is the query,
+// sliced from the original prompt so the person's capitalization survives. The
+// "web/internet/online" word is optional — "google X" and "look up X" are just
+// as common as "search the web for X".
+const SEARCH_FILLER =
+  /^(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?(?:search|google|look\s?up|find|check|research|browse)(?:\s+(?:the\s+|a\s+)?(?:web|internet|online|google))?(?:\s+for)?\s+/i;
+// A query that still opens with a search verb means the filler didn't strip
+// (e.g. bare "search the web") — that's not a query, it's the request itself.
+const SEARCH_VERB = /^(?:search|google|look\s?up|find|check|research|browse)\b/i;
+// What remains when the request was all filler ("search the web" → "the web").
+const SEARCH_EMPTY = /^(?:the\s+|a\s+|an\s+)?(?:web|internet|online|google|it|that|this)$/i;
+
+// "search the web for X" → a one-step sandbox_web_search plan. Read-only, so
+// no approval and no `answer` (the run still needs a turn to summarize hits).
+// Returns null on conjunctions — "search X and post it to #general" is a
+// two-tool job for the model, and a naive query would swallow the second half.
+export function webSearchPlan(prompt: string, intent: IntentResult): AgentPlan | null {
+  if (intent.label !== "web_search" || intent.confidence < 0.8) return null;
+  if (hasConjunction(prompt)) return null;
+  let query = prompt.trim().replace(/[?.!\s]+$/, "");
+  const filler = SEARCH_FILLER.exec(query);
+  if (filler) query = query.slice(filler[0].length);
+  query = query.replace(/\s+/g, " ").trim();
+  if (query.length < 3 || query.length > 300 || SEARCH_VERB.test(query) || SEARCH_EMPTY.test(query)) return null;
+  return {
+    type: "plan",
+    prompt,
+    summary: `Search the web for “${query}”`,
+    steps: [step("sandbox_web_search", `Search: ${query}`, { query })],
+  };
+}
+
+// Returns a complete AgentPlan for prompts the slot grammars can fully
+// express — single or multi-step; null means "not mine" → model cascade.
 //
 // Conjunction rule: a prompt containing "and"/"then"/"also"/"," may ONLY
 // produce a multi-step plan — every clause must parse. This prevents a
@@ -451,55 +571,44 @@ function parseDiscordOther(text: string, entities: GuildEntities | null): Clause
 // ("ban X and kick Y" must never emit just the ban).
 export async function fastLanePlan(
   prompt: string,
-  intent: string,
-  confidence: number,
+  intent: IntentResult,
   entities: GuildEntities | null,
 ): Promise<AgentPlan | null> {
   const hasMultiple = hasConjunction(prompt);
 
-  // Single action — only when there's no conjunction to drop. discord_other
-  // skips the confidence gate entirely and gets the ranked-grammar shot;
-  // other intents still need their per-intent threshold.
   if (!hasMultiple) {
-    if (intent === "discord_other") {
-      const alt = parseDiscordOther(prompt, entities);
-      if (alt) {
-        return { type: "plan", prompt, summary: alt.summary, steps: alt.steps };
-      }
-      return null;
-    }
-    if (confidence < fastlaneThreshold(intent)) return null;
-    const single = parseByIntent(prompt, intent, entities);
+    const single = parseClause(prompt, intent, entities);
     if (single) {
-      return { type: "plan", prompt, summary: single.summary, steps: single.steps };
+      return {
+        type: "plan",
+        prompt,
+        summary: single.summary,
+        steps: single.steps,
+        ...(single.done ? { answer: single.done } : {}),
+      };
     }
     return null;
   }
 
-  // Multi-step: split into clauses and require EVERY clause to parse as a
-  // fast-lane intent. All-or-nothing — never emit a partial plan.
+  // Multi-step: split into clauses and require EVERY clause to parse.
+  // All-or-nothing — never emit a partial plan.
   const clauses = splitClauses(prompt);
   if (clauses.length < 2 || clauses.length > MAX_FASTLANE_STEPS) return null;
 
   const results: ClauseResult[] = [];
   for (const clauseText of clauses) {
-    const ci = classifyIntent(clauseText);
-    let parsed: ClauseResult | null = null;
-    if (FASTLANE_INTENTS.has(ci.label) && ci.confidence >= CLAUSE_MIN_CONFIDENCE) {
-      parsed = parseByIntent(clauseText, ci.label, entities);
-    }
-    // Clauses the classifier couldn't place (discord_other, low confidence)
-    // still get a shot at the slot grammars — same ranked fallback as above.
-    parsed ??= parseDiscordOther(clauseText, entities);
+    const parsed = parseClause(clauseText, classifyIntent(clauseText), entities);
     if (!parsed) return null;
     results.push(parsed);
   }
   const steps = results.flatMap((r) => r.steps);
   if (steps.length > MAX_FASTLANE_STEPS || steps.length === 0) return null;
+  const answer = results.map((r) => r.done).filter(Boolean).join("; ");
   return {
     type: "plan",
     prompt,
     summary: results.map((r) => r.summary).join("; "),
     steps,
+    ...(answer ? { answer } : {}),
   };
 }
