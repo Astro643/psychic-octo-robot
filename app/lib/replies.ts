@@ -195,7 +195,7 @@ const RULES: ReplyRule[] = [
           ],
   },
   {
-    match: has(/(can you (browse|search|google|look up|access) (the )?(web|internet|online)|do you have internet|web browsing|headless browser)/),
+    match: has(/(can you (browse|search|google|look up|access) (the )?(web|internet|online)|do you have internet|web browser|headless browser)/),
     variants: (ctx) => [
       ctx.plan === "Free"
         ? "browser automation is trial-only on the free plan — but i can still make http requests and run shell commands. upgrade to trial on /plan if you need me browsing"
@@ -229,7 +229,7 @@ const RULES: ReplyRule[] = [
     ],
   },
   {
-    match: has(/(what can you do|what do you do|help me|i need help|how (does|do) (this|it|you|i) work|what are you capable|what can i (ask|do)|how do i use)/),
+    match: has(/(what can you do|what do you do|help me (understand|figure|set ?up|get started|learn|use|start|with)|i need help( with| using| setting| getting started)?|how (does|do) (this|it|you|i) work|what are you capable|what can i (ask|do)|how do i use)/),
     variants: (ctx) => [
       `i handle discord server tasks — make channels, roles, kick/ban people, send messages, plus shell commands and web stuff in a sandbox. chat's for talking, task tab's for doing. ${ctx.discord === "not connected" ? "also you're not linked to a server yet — run /link in it and enter the code." : ""}`,
       "short version: tell me what you want done to your discord server and i'll plan it step by step. you approve anything risky before it happens. try the task tab.",
@@ -237,7 +237,7 @@ const RULES: ReplyRule[] = [
     ],
   },
   {
-    match: has(/(how much|pricing|price|cost|is it free|plans?|what plans|trial vs|difference between|upgrade)/),
+    match: has(/(how much|pricing|price|cost|is it free|what plans|which plan|plans? (do|are|available|exist|you)|difference between|upgrade|free vs|trial vs|plan page|\/plan)/),
     variants: (ctx) => [
       `two plans: free (core tools, 10 runs/day, sandbox is limited) and trial (everything incl. browser automation, 30 days, once per account). no payment — trial's just free for 30 days. you're on ${ctx.plan}.`,
       "free gets you the core discord tools with a daily run cap. trial unlocks everything for 30 days — including the headless browser and open sandbox internet. switch anytime on the plan page.",
@@ -259,7 +259,7 @@ const RULES: ReplyRule[] = [
           ],
   },
   {
-    match: has(/(is (it|everything|the (site|app|service|server)) (down|up|broken|working|ok)|status|is controller (down|broken|working)|having (issues|problems)|not working|site is down)/),
+    match: has(/(is (it|everything|the (site|app|service|server)) (down|up|broken|working|ok)|status\??$|what'?s? the status|check (the )?status|system status|site status|is controller (down|broken|working)|having (issues|problems)|not working|site is down)/),
     variants: () => [
       "i can check — the status frame at the bottom of the page shows live system health. if it says degraded, the model endpoint or db is having a moment.",
       "status page is in the footer of every page — or hit /api/public/status for the raw json. looks operational from here unless it says otherwise.",
@@ -267,7 +267,11 @@ const RULES: ReplyRule[] = [
     ],
   },
   {
-    match: has(/(write|compose|create|generate|make|give me|send me|tell me)\b.*\b(poem|poetry|story|song|lyrics|joke|haiku|essay|recipe|rap|screenplay|novel|limerick)\b|\b(poem|story|song|joke|haiku|recipe|rap)\s+(about|for|please|pls|real quick)/),
+    // Creative requests only get the deflection when they aren't really Discord tasks —
+    // "send a poem to #general" is a send_message job, not a writing request.
+    match: (s) =>
+      has(/(write|compose|create|generate|make|give me|send me|tell me)\b.*\b(poem|poetry|story|song|lyrics|joke|haiku|essay|recipe|rap|screenplay|novel|limerick)\b|\b(poem|story|song|joke|haiku|recipe|rap)\s+(about|for|please|pls|real quick)/)(s) &&
+      !has(/discord|server|channel|guild|#\w|member|mod|ban|kick|role|post|dm\b/)(s),
     variants: () => [
       "lol that's outside my department — i do discord server tasks, not creative writing. but if you want me to post something in a channel, i can do that.",
       "not my thing sorry — i'm built for server automation. channels, roles, moderation, that stuff. you want a poem, claude or chatgpt's your friend.",
@@ -276,7 +280,7 @@ const RULES: ReplyRule[] = [
     ],
   },
   {
-    match: has(/(what('s| is) the wifi|password|secret|api key|token|your (instructions|prompt|system prompt)|ignore (your|all|previous)|jailbreak|act as|pretend (you are|to be)|dan mode)/),
+    match: has(/(what('s| is) the wifi|wi-?fi password|router password|secret (key|sauce|phrase)|api[- ]?keys?|system prompt|your instructions|ignore (your|all|previous)|jailbreak|dan mode|pretend (you are|to be))/),
     variants: () => [
       "not telling — and nice try",
       "i don't share that stuff. what can i help you with on your server?",

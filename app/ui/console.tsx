@@ -626,7 +626,9 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
   const localPlanContext = () => ({
     discord: discord.connected ? `connected (${discord.guild?.name ?? "Discord server"})` : "not connected",
     discordConnected: discord.connected,
-    plan: (userPlan === "free" ? "free" : "full") as "free" | "full",
+    // Only a live trial gets the unrestricted toolset; anything else (free, no plan, still loading)
+    // plans conservatively — the server re-checks the real plan before anything runs.
+    plan: (userPlan === "trial" ? "full" : "free") as "free" | "full",
   })
 
   // A plan the on-device model wrote becomes the same preview card the server endpoint produces; the

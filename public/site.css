@@ -313,7 +313,6 @@ details .ans p+p{margin-top:10px}
 .status-issues{margin:6px 0 0;padding:0;list-style:none;color:var(--faint)}
 
 /* ---- settings and onboarding cards ---- */
-.welcome{max-width:820px}
 .wl-card{margin-top:28px;padding:28px 30px;background:var(--surface);border:1px solid var(--border);display:flex;flex-direction:column;gap:14px}
 .wl-card h2{font:500 22px/1.2 var(--sans);letter-spacing:-.025em}
 .wl-card p,.wl-card li,.ob-card p,.ob-card li{color:var(--ink-2);font-size:15.5px;line-height:1.55}
@@ -334,34 +333,9 @@ details .ans p+p{margin-top:10px}
 .wl-tips{margin:0;padding-left:20px;display:grid;gap:10px}
 .wl-requests{margin:0;padding-left:22px;display:grid;gap:12px}
 .wl-requests li>span{display:inline-block;vertical-align:middle;margin-right:12px}
-.wl-copy{min-width:76px;height:30px;padding:0 12px;font-size:13px;vertical-align:middle}
-.wl-start{margin-top:24px}
-.welcome:not([data-ready]) .wl-start,.welcome[data-touring] .wl-start,.welcome:not([data-ready]) .wl-practice,.welcome:not([data-ready]) .wl-copy{display:none}
-.welcome [hidden]{display:none}
-.wl-practice{display:grid;gap:12px;padding:18px;border:1px solid var(--border);background:var(--canvas)}
-.wl-tag{font:500 11px var(--mono)!important;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)!important}
-.wl-bubble{justify-self:end;max-width:90%;padding:10px 16px;background:var(--surface);border:1px solid var(--border)}
-.wl-panel{display:grid;gap:10px;padding:16px;background:var(--surface);border:1px solid var(--border);animation:rise .3s ease backwards}
-.wl-panel-ask{border-color:var(--ink);box-shadow:4px 4px 0 var(--ink)}
-.wl-panel-title{font-weight:600;color:var(--ink)!important}
-.wl-actions{display:flex;gap:10px;flex-wrap:wrap}
-.wl-question{display:grid;gap:8px}
-.wl-goal{font-weight:500;color:var(--ink)!important}
-.wl-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px}
-.wl-option{padding:13px 14px;text-align:left;font:400 14.5px/1.45 var(--sans);color:var(--ink);background:var(--surface);border:1px solid var(--border);border-radius:0;cursor:pointer;transition:border-color .15s,background .15s}
-.wl-option:hover{border-color:var(--ink)}
-.wl-option[data-result="right"]{background:var(--dark);border-color:var(--dark);color:#fff}
-.wl-option[data-result="right"]::before{content:"✓  "}
-.wl-option[data-result="wrong"]{color:var(--muted);background:var(--mono-bg);text-decoration:line-through}
-.wl-why{font-size:14px!important;color:var(--muted)!important}
-.welcome[data-ready] .wl-question:not([data-solved]) .wl-why{display:none}
-.wl-finish{margin:32px 0 8px;display:flex;gap:14px;align-items:center;flex-wrap:wrap}
-.welcome[data-touring] .wl-finish{padding:20px;background:var(--surface);border:1px solid var(--border)}
 .wl-danger{border-color:#F5C6C6;color:#B42318}
 .wl-danger:hover{background:#FDECEC;border-color:#B42318}
 .wl-danger-zone{border-color:#F5C6C6}
-.wl-check{display:flex;gap:10px;align-items:center;font-size:15px;color:var(--ink)}
-.welcome .auth-ok,.welcome .auth-err{margin-top:18px}
 @media (max-width:700px){.wl-card{padding:22px 18px}}
 
 /* ---- onboarding: a dimmed screen, a black instruction box and one white card ---- */
@@ -413,7 +387,7 @@ body:has(.ob){background:#CFCFCB}
 /* without scripts there is no box to drive, so every card is simply listed */
 .ob:not([data-ready]) .ob-frame{width:min(640px,100%);grid-template-columns:minmax(0,1fr)}
 .ob:not([data-ready]) .ob-box,.ob:not([data-ready]) .wl-practice{display:none}
-.wl-practice{display:grid;gap:12px}
+.wl-practice{display:grid;gap:12px;padding:18px;border:1px solid var(--border);background:var(--canvas)}
 .wl-tag{font:500 11px var(--mono)!important;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)!important}
 .wl-bubble{justify-self:end;max-width:90%;padding:10px 16px;background:var(--canvas);border:1px solid var(--border)}
 .wl-panel{display:grid;gap:10px;padding:18px;background:var(--surface);border:1px solid var(--border);animation:rise .3s ease backwards}

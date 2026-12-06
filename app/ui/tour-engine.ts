@@ -35,7 +35,12 @@ export function startTour(): () => void {
     key = wanted
     state = { step: "", practice: "plan", picks: [], wrong: [] }
     try {
-      Object.assign(state, JSON.parse(sessionStorage.getItem(key) ?? "{}"))
+      const saved = JSON.parse(sessionStorage.getItem(key) ?? "{}") as Partial<Saved>
+      Object.assign(state, saved)
+      if (typeof state.step !== "string") state.step = ""
+      if (typeof state.practice !== "string") state.practice = "plan"
+      if (!Array.isArray(state.picks)) state.picks = []
+      if (!Array.isArray(state.wrong)) state.wrong = []
     } catch {
       // storage blocked or garbled: start fresh
     }
