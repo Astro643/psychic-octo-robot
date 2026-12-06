@@ -17,7 +17,7 @@
 const TJS_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2";
 // The fine-tuned planner/chat model. Upload the q4f16 ONNX export (model_q4f16.onnx + .onnx_data + config.json)
 // as this repo's root on Hugging Face, or point this at a local model id while testing.
-const MODEL_ID = "Astro643/LFM3-1.7B-agent-ONNX";
+const MODEL_ID = "randomguythisistheguy/LFM3-1.7B-agent-ONNX";
 const MAX_REPLY_CHARS = 600;
 const MAX_NEW_TOKENS = 140;
 const MAX_HISTORY = 6;
