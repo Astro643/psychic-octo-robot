@@ -14,6 +14,18 @@ import { nameMap } from "./plan-check.ts"
 import { PARALLEL_SAFE_TOOLS } from "./tool-rules.ts"
 import { generateAgentTurn, MAX_AGENT_TURNS, MAX_PARALLEL_CALLS, type AgentMessage, type AgentPlan, type AgentTodos, type AgentTurn } from "./agent.ts"
 import { deriveTodos, extractFacts, mergeScratchpad } from "./run-memory.ts"
+import {
+  isSubagentTool,
+  SUBAGENT_DAILY_LIMIT,
+  SUBAGENT_MAX_CALLS,
+  SUBAGENT_MAX_PER_RUN,
+  SUBAGENT_MAX_TURNS,
+  SUBAGENT_MIN_STEPS,
+  subagentBrief,
+  subagentDailyKey,
+  subagentLabel,
+} from "./subagent.ts"
+import { kvGet, kvSet } from "./store.ts"
 import { compactMessages } from "./compact.ts"
 import { critiqueRun, MAX_CRITIC_RETRIES } from "./verify.ts"
 import { endRunBox, warmRunBox } from "./box.ts"
@@ -65,6 +77,8 @@ interface AgentState {
   scratchpad?: string
   // How many times the end-of-run critic has sent the run back to work.
   criticRetries?: number
+  // Helpers spawned by this run so far — the per-run subagent cap survives restarts via state.
+  subagentsUsed?: number
 }
 
 // A fresh run starts with the plan's own steps as its todo list, so the model always sees what the run set out
@@ -91,6 +105,7 @@ function initialAgentState(run: RunRow, plan: AgentPlan): AgentState {
     todos: prior?.todos ?? plan.todos ?? seedTodos(plan),
     scratchpad: prior?.scratchpad ?? plan.scratchpad,
     criticRetries: prior?.criticRetries,
+    subagentsUsed: prior?.subagentsUsed,
   }
 }
 
@@ -297,6 +312,71 @@ async function runAgent(runId: string) {
     await saveRunState(runId, state)
   }
 
+  // Subagent ("helper") support — see subagent.ts. Helpers are chosen by the runner, never the model:
+  // a run of consecutive read-only research calls in the queue can be handed to a nested agent loop
+  // that consolidates them into one summary. Full-access runs only, capped per run and per day.
+  const subagentQuota = async (): Promise<boolean> => {
+    if (!fullAccess()) return false
+    if ((state.subagentsUsed ?? 0) >= SUBAGENT_MAX_PER_RUN) return false
+    const key = subagentDailyKey(run.user_id)
+    const used = (await kvGet<number>(key).catch(() => 0)) ?? 0
+    if (used >= SUBAGENT_DAILY_LIMIT) return false
+    await kvSet(key, used + 1).catch(() => {})
+    return true
+  }
+
+  // One helper job: its own message context and turn loop, restricted to read-only tools (which can
+  // never need approval), returning a findings summary. Any failure degrades to ok:false and the
+  // caller falls back to the plain batch — delegation can never lose the work.
+  const runSubagent = async (
+    calls: AgentToolCall[],
+  ): Promise<{ ok: boolean; output: string; tainted: boolean }> => {
+    const inner: AgentState = { messages: [{ role: "user", content: subagentBrief(plan.prompt, calls) }], steps: [], queue: [] }
+    let tainted = false
+    for (let turn = 0; turn < SUBAGENT_MAX_TURNS; turn++) {
+      if (await isCancelled(runId)) return { ok: false, output: "Cancelled by the user.", tainted }
+      let agentTurn: AgentTurn
+      try {
+        agentTurn = await generateAgentTurn(inner.messages, {
+          plan: fullAccess() ? "full" : "free",
+          memory: { todos: null, scratchpad: "" },
+        })
+      } catch {
+        break // model failure — fall through to the synthesized summary below
+      }
+      if (agentTurn.type === "final") {
+        return { ok: true, output: agentTurn.answer.slice(0, 4000), tainted }
+      }
+      const wanted = agentTurn.type === "tools" ? agentTurn.calls : [agentTurn.call]
+      // Helpers may only read: anything else is refused in-band and the loop continues.
+      const allowed = wanted.filter((entry) => isSubagentTool(entry.tool))
+      const refused = wanted.length - allowed.length
+      if (refused > 0) {
+        inner.messages.push({
+          role: "tool",
+          content: `agent_subagent: helpers can only use read-only research tools — ${refused} call(s) were refused.`,
+        })
+      }
+      if (allowed.length === 0) continue
+      const results = await Promise.all(allowed.map((entry) => execute(entry)))
+      allowed.forEach((entry, index) => {
+        if (taintsRun(entry.tool)) tainted = true
+        pushToolExchange(inner, entry, results[index])
+      })
+    }
+    // No final answer within the turn budget: hand back a mechanical digest of what the helper saw
+    // rather than nothing — the parent still gets usable findings.
+    const seen = inner.steps.slice(-4).map((s) => `${s.tool}: ${s.output.slice(0, 600)}`)
+    return {
+      ok: seen.length > 0,
+      output:
+        (seen.length
+          ? `Helper finished without a summary after ${inner.steps.length} lookups. Raw findings:\n${seen.join("\n---\n")}`
+          : "Helper produced no results."),
+      tainted,
+    }
+  }
+
   // Picks up where an earlier process stopped. A parallel batch that was mid-flight is treated the same way
   // as a single call: every call in it is recorded as interrupted with an unknown outcome, never re-run.
   const interruptedCalls = () =>
@@ -330,24 +410,46 @@ async function runAgent(runId: string) {
       }
 
       let call = state.queue.shift() ?? null
-      // Auto-parallel: preview-plan steps are fully specified upfront and cannot see each other's
-      // results, so consecutive read-only calls that need no approval commute — run them as one
-      // batch instead of paying a round-trip per step. Anything unsafe stops the batch.
+      // Auto-parallel / subagent: preview-plan steps are fully specified upfront and cannot see each
+      // other's results, so consecutive read-only calls that need no approval commute. A big enough
+      // cluster on a full-access run goes to a helper (subagent.ts) that consolidates it into one
+      // summary; anything smaller — or a run without helper quota — stays a plain parallel batch.
+      // Unsafe calls stop the cluster and fall through to the sequential path.
       if (
         call &&
-        PARALLEL_SAFE_TOOLS.has(call.tool) &&
+        isSubagentTool(call.tool) &&
         !requiresApproval(call.tool, call.arguments, approvalContext())
       ) {
-        const batch = [call]
-        while (batch.length < MAX_PARALLEL_CALLS && state.queue.length) {
-          const next = state.queue[0]
-          if (
-            !PARALLEL_SAFE_TOOLS.has(next.tool) ||
-            requiresApproval(next.tool, next.arguments, approvalContext())
-          ) {
-            break
+        const cluster = [call]
+        while (
+          cluster.length < SUBAGENT_MAX_CALLS &&
+          state.queue.length &&
+          isSubagentTool(state.queue[0].tool) &&
+          !requiresApproval(state.queue[0].tool, state.queue[0].arguments, approvalContext())
+        ) {
+          cluster.push(state.queue.shift() as AgentToolCall)
+        }
+        if (cluster.length >= SUBAGENT_MIN_STEPS && (await subagentQuota())) {
+          state.subagentsUsed = (state.subagentsUsed ?? 0) + 1
+          const helper: AgentToolCall = {
+            // Pseudo-tool: records the helper job in state/messages; it is never passed to executeAgentTool.
+            tool: "agent_subagent" as AgentToolCall["tool"],
+            label: subagentLabel(cluster),
+            arguments: { task: subagentBrief(plan.prompt, cluster) },
           }
-          batch.push(state.queue.shift() as AgentToolCall)
+          state.current = { call: helper, phase: "running" }
+          await saveRunState(runId, state)
+          const result = await runSubagent(cluster)
+          if (result.tainted) state.tainted = true
+          state.current = undefined
+          pushToolExchange(state, helper, { ok: result.ok, output: result.output })
+          refreshMemory(helper, { ok: result.ok, output: result.output })
+          await saveRunState(runId, state)
+          continue
+        }
+        const batch = cluster.slice(0, MAX_PARALLEL_CALLS)
+        if (cluster.length > MAX_PARALLEL_CALLS) {
+          state.queue.unshift(...cluster.slice(MAX_PARALLEL_CALLS))
         }
         if (batch.length > 1) {
           state.current = { calls: batch, phase: "chosen" }
@@ -355,6 +457,7 @@ async function runAgent(runId: string) {
           await runBatch(batch)
           continue
         }
+        call = batch[0]
       }
       if (!call) {
         // A self-contained plan (e.g. written on-device) can carry its own closing answer. Use it only when

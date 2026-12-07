@@ -46,7 +46,12 @@ Single Remix 3.3.0 app: marketing site + Console overlay + agent backend
   executes agent runs (multi-turn tool loop from `app/lib/agent.ts` +
   `app/lib/agent-tools.ts`, max 12 steps). Runs live in the `runs` table;
   state/steps/pending approvals persist in `state`/`approval` jsonb, so
-  `resumeRuns()` at boot continues interrupted work. Destructive Discord tools and every
+  `resumeRuns()` at boot continues interrupted work. Consecutive
+  read-only research calls auto-batch, and on full-access plans a cluster
+  of 3+ can go to a helper subagent (`app/lib/subagent.ts`: own context,
+  read-only tools, per-run/daily caps, depth 1) that returns one summary.
+  Run memory (todos/scratchpad) is derived server-side in
+  `app/lib/run-memory.ts`, not by the model. Destructive Discord tools and every
   `http_request` pause for approval (`awaiting_approval`, the pending approval and its token live in the `approval` jsonb).
 - Storage: Prisma Postgres via `remix/data-table` (`createPostgresDatabase(pool)`, table definitions in
   `app/data/tables.ts`) on one `pg` Pool shared with Better Auth and sized by `DB_POOL_MAX`; the pooled host is PgBouncer
