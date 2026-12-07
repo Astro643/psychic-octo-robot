@@ -248,6 +248,9 @@ export default createController(routes, {
     async schedulesDelete(context) {
       return serverActions.schedulesDelete(context)
     },
+    async runBridge(context) {
+      return serverActions.runBridgeTool(context)
+    },
     async discordStatus(context) {
       return serverActions.discordStatus(context)
     },

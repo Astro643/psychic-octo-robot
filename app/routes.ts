@@ -14,6 +14,7 @@ export const routes = route({
   discordLink: post("/api/controller/discord/link"),
   discordUnlink: post("/api/controller/discord/unlink"),
   discordInteractions: post("/api/discord/interactions"),
+  runBridge: post("/api/internal/run-tool"),
   publicStatus: get("/api/public/status"),
   framesStatus: get("/frames/status"),
   healthz: get("/healthz"),

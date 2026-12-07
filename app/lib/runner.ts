@@ -14,6 +14,7 @@ import { nameMap } from "./plan-check.ts"
 import { PARALLEL_SAFE_TOOLS } from "./tool-rules.ts"
 import { generateAgentTurn, MAX_AGENT_TURNS, MAX_PARALLEL_CALLS, type AgentMessage, type AgentPlan, type AgentTodos, type AgentTurn } from "./agent.ts"
 import { deriveTodos, extractFacts, mergeScratchpad } from "./run-memory.ts"
+import { registerRunBridge, unregisterRunBridge } from "./run-bridge.ts"
 import {
   isSubagentTool,
   SUBAGENT_DAILY_LIMIT,
@@ -227,6 +228,7 @@ function pushToolExchange(state: AgentState, call: AgentToolCall, result: AgentT
 }
 
 async function finishRun(runId: string, status: string, result: unknown) {
+  unregisterRunBridge(runId)
   await setRunStatus(runId, status, result)
   closeBrowserTab(runId)
   await endRunBox(runId).catch(() => {})
@@ -273,6 +275,18 @@ async function runAgent(runId: string) {
       : null
     return executeAgentTool(call, { runId, free: !fullAccess(), guildId, userId: run.user_id, plan: tier() })
   }
+
+  // The sandbox bridge (run-bridge.ts): scripts inside the box can call this run's read-only
+  // tools through controller-call. Registered for the run's lifetime; finishRun removes it.
+  registerRunBridge(runId, {
+    execute: (call) => execute(call),
+    onTaint: () => {
+      if (!state.tainted) {
+        state.tainted = true
+        void saveRunState(runId, state).catch(() => {})
+      }
+    },
+  })
 
   // The model was trained before todos/scratchpad existed, so it never emits them — the runner
   // derives both from ground truth after every step instead (see run-memory.ts).

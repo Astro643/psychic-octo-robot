@@ -50,6 +50,16 @@ const extraEgress = (process.env.FREE_BOX_ALLOWED_DOMAINS ?? "")
   .map((d) => d.trim().toLowerCase())
   .filter(Boolean)
 
+// The sandbox bridge (run-bridge.ts) needs free boxes to reach this app's own host —
+// the only non-registry destination they get besides the env-configured extras.
+const appHost = (() => {
+  try {
+    return new URL(process.env.BETTER_AUTH_URL ?? "").hostname.toLowerCase()
+  } catch {
+    return ""
+  }
+})()
+
 interface BoxOptions {
   // Locks outbound traffic down to package registries and code hosts (Free plan).
   restrictEgress?: boolean
@@ -74,7 +84,7 @@ async function getOrCreateBox(runId: string, opts?: BoxOptions): Promise<RunBox>
   const reset = hadBox.has(runId)
   const sandbox = await modalCreateSandbox(name, {
     allowlist: opts?.restrictEgress
-      ? [...FREE_EGRESS_SUFFIXES, ...extraEgress]
+      ? [...FREE_EGRESS_SUFFIXES, ...extraEgress, ...(appHost ? [appHost] : [])]
       : undefined,
     runTag: runId.slice(0, 8),
   })

@@ -29,6 +29,9 @@ import {
   type RunRow,
 } from "../lib/db.ts"
 import { nextRunAt, parseSchedule } from "../lib/schedules.ts"
+import { BRIDGE_MAX_CALLS, BRIDGE_TOOLS, bridgeEntry, bridgeTokenOk } from "../lib/run-bridge.ts"
+import { taintsRun } from "../lib/tool-rules.ts"
+import type { AgentToolCall } from "../lib/agent-tools.ts"
 import { resolveRunControl, startAgentRun } from "../lib/runner.ts"
 import { chatReply } from "../lib/replies.ts"
 import {
@@ -660,5 +663,41 @@ export async function schedulesDelete(context: { request: Request }) {
   } catch (error) {
     console.error("schedule delete failed:", error)
     return Response.json({ detail: "Could not delete that schedule right now." }, { status: 503 })
+  }
+}
+
+// Sandbox bridge endpoint (run-bridge.ts): a controller-call inside a run's box posts here.
+// Auth is the per-run HMAC token — no session, no Origin — and only read-only tools pass.
+export async function runBridgeTool(context: { request: Request }) {
+  const body = await readJson(context.request)
+  const runId = String(body.run_id ?? "")
+  const token = String(body.token ?? "")
+  const tool = String(body.tool ?? "")
+  if (!runId || runId.length > 64 || !bridgeTokenOk(runId, token)) {
+    return Response.json({ detail: "bad bridge credentials" }, { status: 401 })
+  }
+  const entry = bridgeEntry(runId)
+  if (!entry) return Response.json({ detail: "no live run for this bridge" }, { status: 404 })
+  if (!BRIDGE_TOOLS.has(tool)) {
+    return Response.json({ detail: `tool not allowed over the bridge: ${tool}` }, { status: 403 })
+  }
+  if (entry.calls >= BRIDGE_MAX_CALLS) {
+    return Response.json({ detail: "bridge call limit reached for this run" }, { status: 429 })
+  }
+  entry.calls += 1
+  const args = body.arguments && typeof body.arguments === "object" && !Array.isArray(body.arguments)
+    ? (body.arguments as Record<string, unknown>)
+    : {}
+  try {
+    const result = await entry.execute({
+      tool: tool as AgentToolCall["tool"],
+      label: tool,
+      arguments: args,
+    })
+    if (taintsRun(tool)) entry.onTaint()
+    return Response.json({ ok: result.ok, output: result.output })
+  } catch (error) {
+    console.error(`[bridge] ${runId} ${tool} failed:`, error)
+    return Response.json({ ok: false, output: "tool call failed" }, { status: 200 })
   }
 }
