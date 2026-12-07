@@ -385,7 +385,7 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
   let busy = false
   let preview: PreviewData | undefined
   let previewPrompt = ""
-  // Where the plan card is shown: right in the chat when the chat proposed the task, in the Task tab otherwise.
+  // Where the plan card is shown: right in the chat when the chat proposed the task, in the Cowork tab otherwise.
   let previewOrigin: "chat" | "task" = "task"
   let input: HTMLInputElement | undefined
   let codeInput: HTMLInputElement | undefined
@@ -601,7 +601,7 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
         { id, prompt, ts: Date.now(), status: r.data.status || "processing", note: "" },
       ].slice(-MAX_ITEMS)
       save()
-      if (fromChat) pushAssistant("Started. Progress and approvals are in the Task tab.", true)
+      if (fromChat) pushAssistant("Started. Progress and approvals are in the Cowork tab.", true)
       else setDraft("")
       say(fromChat ? "" : "Request started.")
       if (fromChat) scrollDown()
@@ -656,9 +656,9 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
         say(reason(r, "Could not get a reply."), true)
         unsend()
       } else if (r.data.task) {
-        // The chat never runs anything itself: a task goes to the Task tab as a plan the person reviews and runs.
+        // The chat never runs anything itself: a task goes to the Cowork tab as a plan the person reviews and runs.
         if (preview) {
-          pushAssistant("There's already a task waiting in the Task tab. Run or cancel it, then ask me again.")
+          pushAssistant("There's already a task waiting in the Cowork tab. Run or cancel it, then ask me again.")
         } else {
           const problem = await previewGoal(r.data.task, "chat")
           if (problem) pushAssistant(problem)
@@ -726,7 +726,7 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
   }
 
   const unlinkServer = async () => {
-    if (!window.confirm("Disconnect this server? Tasks will lose access to it until you link it again.")) return
+    if (!window.confirm("Disconnect this server? Your Cowork runs will lose access to it until you link it again.")) return
     try {
       const r = await api("/api/controller/discord/unlink", { method: "POST", body: {}, signal: handle.signal })
       if (!r.ok) {
@@ -1027,7 +1027,7 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
             {m.started ? (
               <div>
                 <span class="cp-started">
-                  Task started
+                  Cowork started
                   <button type="button" mix={on("click", () => setMode("task"))}>
                     View
                   </button>
@@ -1147,9 +1147,9 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
         ) : (
           // Before a server is linked there is nothing a suggestion could act on.
           discord.connected ? (
-            emptyView("No tasks yet. Try one of these.", ["List the channels in my server", "Create a text channel called news"])
+            emptyView("No Cowork yet. Try one of these.", ["List the channels in my server", "Create a text channel called news"])
           ) : (
-            <p class="cp-empty">No tasks yet.</p>
+            <p class="cp-empty">No Cowork yet.</p>
           )
         )}
       </>
@@ -1200,7 +1200,7 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
                   aria-selected={mode === "task" ? "true" : "false"}
                   mix={on("click", () => setMode("task"))}
                 >
-                  Task
+                  Cowork
                   {needsAttention && mode !== "task" ? <i class="cp-dot" aria-label="Needs attention" /> : null}
                 </button>
               </div>
@@ -1224,7 +1224,7 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
                   type="text"
                   maxLength={2000}
                   placeholder={mode === "chat" ? "Message Controller…" : "Describe a task…"}
-                  aria-label={mode === "chat" ? "Message" : "Task"}
+                  aria-label={mode === "chat" ? "Message" : "Cowork"}
                   disabled={inputDisabled}
                   mix={[
                     on("input", (event) => {
@@ -1242,8 +1242,8 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
                   <button
                     class="cp-go"
                     type="submit"
-                    aria-label={mode === "chat" ? "Send message" : "Preview task"}
-                    title={mode === "chat" ? "Send" : "Preview task"}
+                    aria-label={mode === "chat" ? "Send message" : "Preview cowork"}
+                    title={mode === "chat" ? "Send" : "Preview cowork"}
                     disabled={inputDisabled}
                   >
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1260,7 +1260,7 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
             <section
               class="cp-list"
               aria-live="polite"
-              aria-label={mode === "chat" ? "Conversation" : "Tasks"}
+              aria-label={mode === "chat" ? "Conversation" : "Cowork"}
               mix={ref((node) => {
                 listEl = node
               })}

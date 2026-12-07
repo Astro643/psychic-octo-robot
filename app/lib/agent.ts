@@ -200,7 +200,7 @@ async function generateValidated<T>(
   return parsed;
 }
 
-const NO_DISCORD_NOTE = `\n\nNo Discord server is connected for this user, so never plan discord_* tools. If the request needs Discord, return an answer telling them to open the Task tab, run /link in their server and enter the code it gives them.`;
+const NO_DISCORD_NOTE = `\n\nNo Discord server is connected for this user, so never plan discord_* tools. If the request needs Discord, return an answer telling them to open the Cowork tab, run /link in their server and enter the code it gives them.`;
 
 const PLAN_NOTE = (plan?: "free" | "full") =>
   plan === undefined

@@ -54,7 +54,7 @@ const RULES: ReplyRule[] = [
   {
     match: isOnly(/^(good (morning|afternoon|evening)|morning|evening)[\s!.,?]*$/),
     variants: (ctx) => [
-      `morning!${ctx.discord === "not connected" ? " heads up — no discord linked yet, hit the task tab when you're ready" : ""}`,
+      `morning!${ctx.discord === "not connected" ? " heads up — no discord linked yet, hit the cowork tab when you're ready" : ""}`,
       "hey! what are we working on?",
       "yo, what's the move",
     ],
@@ -177,8 +177,8 @@ const RULES: ReplyRule[] = [
   {
     match: has(/(where (do|can) i see (my )?(runs|results|history|tasks)|task history|my past runs|where are my requests)/),
     variants: () => [
-      "task tab keeps your recent runs — status, every step, outputs, the whole trail. chat's just for talking",
-      "everything you've run lives in the task tab — finished, failed, waiting on approval, all of it",
+      "cowork tab keeps your recent runs — status, every step, outputs, the whole trail. chat's just for talking",
+      "everything you've run lives in the cowork tab — finished, failed, waiting on approval, all of it",
     ],
   },
   {
@@ -186,7 +186,7 @@ const RULES: ReplyRule[] = [
     variants: (ctx) =>
       ctx.discord === "not connected"
         ? [
-            "you're not linked to a server yet — run /link in your discord and paste the code in the task tab",
+            "you're not linked to a server yet — run /link in your discord and paste the code in the cowork tab",
             "no server linked rn. /link in your server gets you a code to paste here",
           ]
         : [
@@ -206,16 +206,16 @@ const RULES: ReplyRule[] = [
   {
     match: has(/(my (task|run|request) (failed|didn'?t work|broke|stopped|isn'?t working)|nothing happened|it (failed|broke|didn'?t work)|getting an? error|something went wrong|it'?s not working)/),
     variants: () => [
-      "what happened? check the task tab — failed runs show which step died and why. common culprits: missing permissions, a name i couldn't match, or an approval that timed out",
-      "sorry about that — open the run in the task tab and the failing step will say why. paste me the error if it's cryptic and i'll help debug",
-      "look at the task tab first — every step's result is there. if a step failed, its output usually explains it. tell me what it says",
+      "what happened? check the cowork tab — failed runs show which step died and why. common culprits: missing permissions, a name i couldn't match, or an approval that timed out",
+      "sorry about that — open the run in the cowork tab and the failing step will say why. paste me the error if it's cryptic and i'll help debug",
+      "look at the cowork tab first — every step's result is there. if a step failed, its output usually explains it. tell me what it says",
     ],
   },
   {
     match: has(/(how many runs|runs? (left|remaining)|usage|how much (have i|did i) use|daily (limit|cap)|hit (my|the) (limit|cap))/),
     variants: (ctx) => [
       ctx.plan === "Free"
-        ? "free plan is 10 runs a day — resets daily. trial's 100. the task tab shows where you stand"
+        ? "free plan is 10 runs a day — resets daily. trial's 100. the cowork tab shows where you stand"
         : "trial gives you 100 runs a day — way more than anyone needs honestly. resets daily regardless",
       "daily caps: free = 10 runs, trial = 100. usage resets every day, no rollover",
     ],
@@ -231,8 +231,8 @@ const RULES: ReplyRule[] = [
   {
     match: has(/(what can you do|what do you do|help me (understand|figure|set ?up|get started|learn|use|start|with)|i need help( with| using| setting| getting started)?|how (does|do) (this|it|you|i) work|what are you capable|what can i (ask|do)|how do i use)/),
     variants: (ctx) => [
-      `i handle discord server tasks — make channels, roles, kick/ban people, send messages, plus shell commands and web stuff in a sandbox. chat's for talking, task tab's for doing. ${ctx.discord === "not connected" ? "also you're not linked to a server yet — run /link in it and enter the code." : ""}`,
-      "short version: tell me what you want done to your discord server and i'll plan it step by step. you approve anything risky before it happens. try the task tab.",
+      `i handle discord server tasks — make channels, roles, kick/ban people, send messages, plus shell commands and web stuff in a sandbox. chat's for talking, cowork tab's for doing. ${ctx.discord === "not connected" ? "also you're not linked to a server yet — run /link in it and enter the code." : ""}`,
+      "short version: tell me what you want done to your discord server and i'll plan it step by step. you approve anything risky before it happens. try the cowork tab.",
       "i'm a discord automation agent. describe a goal in plain words — 'make a mod-only channel' or 'ban the spammer' — and i'll turn it into a plan you can run. that's the gist.",
     ],
   },
@@ -249,12 +249,12 @@ const RULES: ReplyRule[] = [
     variants: (ctx) =>
       ctx.discord === "not connected"
         ? [
-            "go to your discord server, run /link (needs manage server perms), and it'll dm you a 6-letter code. paste that code in the task tab and you're connected.",
-            "easy — in your server type /link, get the code it dms you, enter it here in task mode. done.",
-            "run /link inside your discord server and paste the code it gives you into the task tab. that's it.",
+            "go to your discord server, run /link (needs manage server perms), and it'll dm you a 6-letter code. paste that code in the cowork tab and you're connected.",
+            "easy — in your server type /link, get the code it dms you, enter it here in cowork mode. done.",
+            "run /link inside your discord server and paste the code it gives you into the cowork tab. that's it.",
           ]
         : [
-            "you're already linked — i can see your server. if you want to switch servers, unlink in the task tab and /link the new one.",
+            "you're already linked — i can see your server. if you want to switch servers, unlink in the cowork tab and /link the new one.",
             `you're good — ${ctx.discord.replace(/^connected \((.*)\)$/, "$1")} is linked. run /link in another server only if you want to move it.`,
           ],
   },
