@@ -36,6 +36,7 @@ export const routes = route({
   settingsUnlink: post("/settings/unlink"),
   settingsDeleteRuns: post("/settings/delete-runs"),
   settingsDeleteAccount: post("/settings/delete-account"),
+  settingsChangeEmail: post("/settings/change-email"),
   dashboard: get("/dashboard"),
   home: "/",
   privacy: "/privacy",

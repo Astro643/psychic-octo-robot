@@ -39,6 +39,17 @@ export function SettingsPage(handle: Handle<SettingsPageProps>) {
               {" · "}
               <a href="/welcome">{"replay onboarding"}</a>
             </p>
+            <form method="post" action="/settings/change-email" class="wl-stack">
+              <label class="wl-label">
+                {"New email"}
+                <input type="email" name="email" autoComplete="email" required />
+              </label>
+              <label class="wl-label">
+                {"Password"}
+                <input type="password" name="password" autoComplete="current-password" required />
+              </label>
+              <SubmitButton buttonClass="btn btn-sm" label="Change email" pendingLabel="Sending…" />
+            </form>
           </section>
 
           <section class="wl-card" aria-labelledby="st-server">

@@ -116,12 +116,29 @@ const RESET_IP_LIMIT = 5
 const RESET_EMAIL_LIMIT = 3
 const verifyMailByUser = windowLimiter(10 * 60_000)
 const VERIFY_MAIL_LIMIT = 3
+const changeEmailByUser = windowLimiter(10 * 60_000)
+const CHANGE_EMAIL_LIMIT = 3
 
 // Counts the attempt and says whether it may go ahead.
 function allowOnce(limiter: ReturnType<typeof windowLimiter>, key: string, limit: number) {
   if (limiter.count(key) >= limit) return false
   limiter.hit(key)
   return true
+}
+
+// Re-checking the password stops a borrowed or left-open session from changing the account, and it
+// shares the login throttle so these forms can't be used to guess passwords.
+async function checkAccountPassword(user: SessionUser, password: string): Promise<"ok" | "wrong" | "limited"> {
+  const email = (user.email ?? "").toLowerCase()
+  if (failedLoginsByEmail.count(email) >= LOGIN_EMAIL_LIMIT) return "limited"
+  try {
+    await auth.api.signInEmail({ body: { email, password } })
+  } catch {
+    failedLoginsByEmail.hit(email)
+    return "wrong"
+  }
+  failedLoginsByEmail.reset(email)
+  return "ok"
 }
 
 
@@ -131,6 +148,7 @@ const NOTICES: Record<string, string> = {
   linked: "Server connected. Controller will only act on that server.",
   unlinked: "Server disconnected.",
   "history-deleted": "Your run history was deleted.",
+  "email-sent": "Check the new address for a verification link — the change applies once it's clicked.",
 }
 const noticeFor = (url: URL) => NOTICES[url.searchParams.get("n") ?? ""]
 
@@ -580,18 +598,13 @@ export default createController(routes, {
       if (form?.get("confirm") !== "DELETE" || typeof password !== "string" || !password) {
         return renderSettings(context, user, { error: "Enter your password and type DELETE to confirm.", status: 400 })
       }
-      // Re-checking the password stops a borrowed or left-open session from deleting the account, and it shares
-      // the login throttle so this form can't be used to guess passwords.
-      if (failedLoginsByEmail.count(email) >= LOGIN_EMAIL_LIMIT) {
+      const check = await checkAccountPassword(user, password)
+      if (check === "limited") {
         return renderSettings(context, user, { error: "Too many wrong attempts. Wait a few minutes and try again.", status: 429 })
       }
-      try {
-        await auth.api.signInEmail({ body: { email, password } })
-      } catch {
-        failedLoginsByEmail.hit(email)
+      if (check === "wrong") {
         return renderSettings(context, user, { error: "That password isn't right.", status: 400 })
       }
-      failedLoginsByEmail.reset(email)
       try {
         await deleteAccount(user.id, email)
       } catch (error) {
@@ -604,6 +617,41 @@ export default createController(routes, {
       } catch {
         return redirect("/", 303)
       }
+    },
+    async settingsChangeEmail(context) {
+      const user = await accountUser(context.request, "/settings")
+      if (user instanceof Response) return user
+      const form = await context.request.formData().catch(() => null)
+      const rawEmail = form?.get("email")
+      const newEmail = typeof rawEmail === "string" ? rawEmail.trim().toLowerCase() : ""
+      const password = form?.get("password")
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail) || newEmail === (user.email ?? "").toLowerCase()) {
+        return renderSettings(context, user, { error: "Enter a valid new email address.", status: 400 })
+      }
+      if (typeof password !== "string" || !password) {
+        return renderSettings(context, user, { error: "Enter your password to confirm the change.", status: 400 })
+      }
+      if (!allowOnce(changeEmailByUser, user.id, CHANGE_EMAIL_LIMIT)) {
+        return renderSettings(context, user, { error: "Too many attempts. Try again in a few minutes.", status: 429 })
+      }
+      const check = await checkAccountPassword(user, password)
+      if (check === "limited") {
+        return renderSettings(context, user, { error: "Too many wrong attempts. Wait a few minutes and try again.", status: 429 })
+      }
+      if (check === "wrong") {
+        return renderSettings(context, user, { error: "That password isn't right.", status: 400 })
+      }
+      try {
+        // Better Auth emails a verification link to the NEW address; the change applies only once
+        // it is clicked, so a taken-over session still can't move the account.
+        await auth.api.changeEmail({
+          body: { newEmail, callbackURL: "/settings" },
+          headers: context.request.headers,
+        })
+      } catch (error) {
+        return renderSettings(context, user, { error: authError(error, "Could not start the email change. Try again."), status: 400 })
+      }
+      return redirect("/settings?n=email-sent", 303)
     },
     async dashboard() {
       // The dashboard page is gone; the Console overlay replaced it. Keep old links and bookmarks working.

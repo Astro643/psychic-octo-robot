@@ -47,6 +47,10 @@ export const auth = betterAuth({
     },
   },
   user: {
+    // Email changes go through the normal verification flow: the link is emailed to the NEW
+    // address (emailVerification.sendVerificationEmail) and the change only applies once it is
+    // clicked — a hijacked session can't move the account to an inbox it can't read.
+    changeEmail: { enabled: true },
     additionalFields: {
       plan: {
         type: "string",
