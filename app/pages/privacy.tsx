@@ -12,7 +12,7 @@ export function PrivacyPage() {
     <Layout>
       <div class="page">
         <h1>Privacy Policy</h1>
-        <p class="lead">What Controller handles, why, and for how long.</p>
+        <p class="lead">What the Service handles, why, and for how long.</p>
       </div>
 
       <div class="prose">
@@ -20,7 +20,7 @@ export function PrivacyPage() {
 
         <h2>Who this covers</h2>
         <p>
-          This policy applies to the Controller website, its Console, and the Discord bot account the Service operates
+          This policy applies to this website, its Console, and the Discord bot account the Service operates
           (together, the "Service"). The Service lets a signed-in user describe changes to a Discord server in plain
           language and have an AI agent plan and carry them out.
         </p>

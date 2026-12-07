@@ -21,7 +21,7 @@ const PARTS = [
   ],
   [
     "Limits in code, not just prompts",
-    "The agent proposes, Controller's own code checks. Inputs are validated, tools only act on the configured server, and risky steps wait for your approval.",
+    "The agent proposes, deterministic code checks. Inputs are validated, tools only act on the configured server, and risky steps wait for your approval.",
   ],
   [
     "Visible end to end",

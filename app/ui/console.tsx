@@ -1300,7 +1300,7 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
                   class="cp-input"
                   type="text"
                   maxLength={2000}
-                  placeholder={mode === "chat" ? "Message Controller…" : "Describe a task…"}
+                  placeholder={mode === "chat" ? "Ask anything…" : "Describe a task…"}
                   aria-label={mode === "chat" ? "Message" : "Cowork"}
                   disabled={inputDisabled}
                   mix={[

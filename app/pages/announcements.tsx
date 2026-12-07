@@ -56,7 +56,7 @@ export function AnnouncementsPage() {
         </h2>
         <p class="updated">December 2026</p>
         <p>
-          Controller does not use Gemini, OpenAI, Anthropic, or any hosted LLM API. Every model runs on infrastructure we
+          We do not use Gemini, OpenAI, Anthropic, or any hosted LLM API. Every model runs on infrastructure we
           operate, so your prompts, server data, and tool results are not sent to a third-party AI company. That is a
           deliberate choice: your Discord server's contents stay between you, us, and Discord.
         </p>
@@ -91,7 +91,7 @@ export function AnnouncementsPage() {
         </h2>
         <p class="updated">November 2026</p>
         <p>
-          Controller opened up as a Console overlay on the site — open it from any page or with Ctrl/⌘+K. Chat is for
+          The Console is an overlay on every page — open it from any page or with Ctrl/⌘+K. Chat is for
           questions and conversation; the task tab (now Cowork) is where you describe work, review the plan the agent
           drafts, and press Run.
         </p>

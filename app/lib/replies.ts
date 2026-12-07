@@ -129,7 +129,7 @@ const RULES: ReplyRule[] = [
   {
     match: isOnly(/^(who (made|built|created|designed|owns) you|who'?s your (creator|developer|maker|owner)|who do you (work for|belong to)|what company (made|built) you)[\s!.,?]*$/),
     variants: () => [
-      "the controller team built me — i just run the discord tasks. what do you need?",
+      "the team built me — i just run the discord tasks. what do you need?",
       "my creators keep me running — i'm the discord automation part. what can i do for you?",
     ],
   },

@@ -56,7 +56,7 @@ export function SettingsPage(handle: Handle<SettingsPageProps>) {
             <h2 id="st-server">{"Connected server"}</h2>
             {p.guildName ? (
               <>
-                <p>{`Controller is connected to ${p.guildName}. Disconnecting stops it acting there; the bot stays in your server until you remove it in Discord.`}</p>
+                <p>{`Connected to ${p.guildName}. Disconnecting stops it acting there; the bot stays in your server until you remove it in Discord.`}</p>
                 <form method="post" action="/settings/unlink">
                   <SubmitButton buttonClass="btn btn-sm" label="Disconnect server" pendingLabel="Disconnecting…" />
                 </form>

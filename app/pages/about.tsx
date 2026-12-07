@@ -31,7 +31,7 @@ export function AboutPage() {
 
         <h2>Safety comes first</h2>
         <p>
-          Controller can change a real server, so the limits live in the code that runs each step, not just in the AI's
+          It can change a real server, so the limits live in the code that runs each step, not just in the AI's
           instructions.
         </p>
         <ul>

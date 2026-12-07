@@ -109,7 +109,7 @@ export function WelcomePage(handle: Handle<WelcomePageProps>) {
               </div>
               <div class="wl-panel wl-panel-ask" data-practice-panel="approval">
                 <p class="wl-panel-title">{"Approval needed"}</p>
-                <p>{"Deleting a channel is hard to undo, so Controller waits for you."}</p>
+                <p>{"Deleting a channel is hard to undo, so I wait for you."}</p>
                 <p><code>{"delete channel #old-news"}</code></p>
                 <div class="wl-actions">
                   <button type="button" class="btn btn-sm btn-primary" data-practice-act="approved">{"Approve"}</button>
@@ -140,7 +140,7 @@ export function WelcomePage(handle: Handle<WelcomePageProps>) {
               data-tour-title={p.guildName ? "Your server is connected" : "Connect your server"}
               data-tour-text={
                 p.guildName
-                  ? "Controller acts only on this server. On to the next step."
+                  ? "I only act on this server. On to the next step."
                   : p.discordConfigured
                     ? "Add the bot, type /link in your server, then paste the code here. You can also do this later."
                     : "Linking isn't available here yet. You can carry on and connect later."
@@ -150,7 +150,7 @@ export function WelcomePage(handle: Handle<WelcomePageProps>) {
             {p.notice ? <p class="auth-ok" role="status">{p.notice}</p> : null}
             {p.error ? <p class="auth-err" role="alert">{p.error}</p> : null}
             {p.guildName ? (
-              <p class="auth-ok">{`Connected to ${p.guildName}. Controller only ever acts on this one server.`}</p>
+              <p class="auth-ok">{`Connected to ${p.guildName}. I only ever act on this one server.`}</p>
             ) : !p.discordConfigured ? (
               <p class="wl-note">{"Discord linking isn't set up on this deployment yet. Ask whoever runs it, then come back."}</p>
             ) : (
@@ -187,7 +187,7 @@ export function WelcomePage(handle: Handle<WelcomePageProps>) {
                   {" its own role. In Server Settings → Roles, drag the bot's role above any role you want it to assign or edit."}
                 </li>
                 <li>{"If a channel has special permissions, the bot needs access to that channel to act in it."}</li>
-                <li>{"Controller never pings @everyone, @here or roles in messages it sends."}</li>
+                <li>{"I never ping @everyone, @here or roles in messages I send."}</li>
               </ul>
             </details>
             </section>

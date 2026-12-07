@@ -38,7 +38,7 @@ export function DocsPage() {
       <div class="prose">
         <h2 id="getting-started">Getting started</h2>
         <p>
-          Controller turns plain-language goals into actions on your server. Create an account, pick a plan, verify your
+          Your agent turns plain-language goals into actions on your server. Create an account, pick a plan, verify your
           email if asked, and open the Console (the "Open Console" button on any page, or Ctrl/⌘+K). Describe a goal,
           review the summary, and press Run.
         </p>
@@ -104,7 +104,7 @@ export function DocsPage() {
 
         <h2 id="how-it-runs">How a request runs</h2>
         <p>
-          When you press Run, Controller starts a durable run. The agent works one step at a time, reads each result,
+          When you press Run, a durable run starts. The agent works one step at a time, reads each result,
           and chooses the next step, up to 12 steps per run. Every step is recorded so you can review exactly what
           happened. Progress is saved as it goes, so a run picks up where it left off if the server
           restarts.
@@ -154,7 +154,7 @@ export function DocsPage() {
         <details>
           <summary>Do I need to learn commands?</summary>
           <div class="ans">
-            <p>No. Just describe what you want in plain language. Controller drafts a plan for you to review.</p>
+            <p>No. Just describe what you want in plain language — it drafts a plan for you to review.</p>
           </div>
         </details>
         <details>

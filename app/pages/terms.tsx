@@ -12,7 +12,7 @@ export function TermsPage() {
     <Layout>
       <div class="page">
         <h1>Terms of Service</h1>
-        <p class="lead">The simple rules for using Controller.</p>
+        <p class="lead">The simple rules for using the Service.</p>
       </div>
 
       <div class="prose">
@@ -20,7 +20,7 @@ export function TermsPage() {
 
         <h2>Agreement</h2>
         <p>
-          By creating an account, adding the Controller bot to a server or using its website (the "Service"), you agree
+          By creating an account, adding the bot to a server or using its website (the "Service"), you agree
           to these terms. If you do not agree, please do not use the Service.
         </p>
 
