@@ -354,7 +354,7 @@ async function runAgent(runId: string) {
       if (refused > 0) {
         inner.messages.push({
           role: "tool",
-          content: `agent_subagent: helpers can only use read-only research tools — ${refused} call(s) were refused.`,
+          content: `agent_subagent: subagents can only use read-only research tools — ${refused} call(s) were refused.`,
         })
       }
       if (allowed.length === 0) continue
@@ -371,8 +371,8 @@ async function runAgent(runId: string) {
       ok: seen.length > 0,
       output:
         (seen.length
-          ? `Helper finished without a summary after ${inner.steps.length} lookups. Raw findings:\n${seen.join("\n---\n")}`
-          : "Helper produced no results."),
+          ? `Subagent finished without a summary after ${inner.steps.length} lookups. Raw findings:\n${seen.join("\n---\n")}`
+          : "Subagent produced no results."),
       tainted,
     }
   }

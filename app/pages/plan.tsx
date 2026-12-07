@@ -19,7 +19,7 @@ export interface PlanPageProps {
 const TRIAL_BENEFITS = [
   "Full agent access for 30 days",
   "Every toolset, including browser automation and an open sandbox network",
-  "Subagent helpers — big research tasks fan out to parallel helpers that report back one summary",
+  "Subagents — big research tasks fan out to parallel subagents that report back one summary",
   "Priority execution",
   "Full request history and step logs",
 ]

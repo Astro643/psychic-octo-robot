@@ -44,7 +44,7 @@ export function subagentBrief(planPrompt: string, calls: AgentToolCall[]): strin
     .map((c) => `${c.tool} — ${c.label} — ${JSON.stringify(c.arguments)}`)
     .join("\n");
   return [
-    "You are a helper inside a Controller run. The main agent handed you one research job.",
+    "You are a subagent inside a Controller run. The main agent handed you one research job.",
     "",
     `Overall goal: ${planPrompt}`,
     "",
@@ -59,7 +59,7 @@ export function subagentBrief(planPrompt: string, calls: AgentToolCall[]): strin
 export function subagentLabel(calls: AgentToolCall[]): string {
   const tools = [...new Set(calls.map((c) => c.tool))];
   const names = tools.map((t) => t.replace(/^discord_/, "").replace(/^sandbox_/, "").replace(/_/g, " "));
-  return `Helpers: ${names.join(", ")} (${calls.length} lookups)`;
+  return `Subagents: ${names.join(", ")} (${calls.length} lookups)`;
 }
 
 // Daily counter key — one row per user per UTC day in goal_kv, same store the sandbox warm keys use.
