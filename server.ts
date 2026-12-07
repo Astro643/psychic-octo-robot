@@ -6,6 +6,7 @@ import { registerDiscordCommands } from "./app/lib/discord.ts"
 import { assertMailConfigured } from "./app/lib/mail.ts"
 import { expireTrials, initDb, pool, purgeStale } from "./app/lib/db.ts"
 import { resumeRuns } from "./app/lib/runner.ts"
+import { sweepSchedules } from "./app/lib/scheduler.ts"
 import { assets } from "./app/assets.ts"
 import { router } from "./app/router.ts"
 
@@ -20,6 +21,11 @@ const purge = () =>
     console.error("[purge] failed:", error),
   )
 
+// Scheduled Cowork runs: checked every minute. Each due schedule is claimed
+// atomically before it fires, so this is safe to run on every instance.
+const SCHEDULE_EVERY_MS = 60 * 1000
+const sweep = () => sweepSchedules().catch((error) => console.error("[schedules] sweep failed:", error))
+
 // Postgres can lag behind the web service on cold starts; retry init so auth
 // and runs recover without a manual restart.
 async function boot() {
@@ -28,6 +34,7 @@ async function boot() {
       await initDb()
       await purge()
       await resumeRuns()
+      void sweep()
       return
     } catch (error) {
       console.error(`[boot] init attempt ${attempt} failed:`, error)
@@ -43,6 +50,7 @@ if (process.env.NODE_ENV === "production") {
 }
 void registerDiscordCommands().catch((error) => console.error("[discord] command registration failed:", error))
 setInterval(purge, PURGE_EVERY_MS).unref()
+setInterval(sweep, SCHEDULE_EVERY_MS).unref()
 
 const server = http.createServer(
   createRequestListener(async (request) => {

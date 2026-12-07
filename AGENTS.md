@@ -42,6 +42,17 @@ Single Remix 3.3.0 app: marketing site + Console overlay + agent backend
   `runner.ts`), `FREE_RUNS_PER_DAY` cap (default 10). `/plan` allows
   switching anytime; `expireTrials()` (hourly, in `purge`) nulls expired trial
   plans so users re-choose — trial shows grayed out after use.
+- Scheduled Cowork runs: typing a cadence ("every day at 9am: …", "every friday at 5pm …") in
+  preview creates a `schedules` row instead of a plan (`app/lib/schedules.ts` parses it
+  deterministically — never the model). `sweepSchedules()` (`app/lib/scheduler.ts`) runs every
+  minute from `server.ts`, claims each due row atomically (`claimSchedule` — first sweeper wins,
+  safe on multiple instances), rebuilds a fresh plan through the normal pipeline, and starts the
+  run inside the daily cap. Max 20 per user; bearer-key actor cannot schedule. `schedules` is in
+  `deleteAccountData`/`exportPersonalData`.
+- Subagents: the runner (never the model) hands clusters of ≥`SUBAGENT_MIN_STEPS` consecutive
+  read-only research calls to a nested helper loop (`app/lib/subagent.ts`) — both plan-step queue
+  clusters and turn-emitted parallel tool bursts. Trial/operator only, per-run + daily caps,
+  depth 1, falls back to a plain batch on failure. Free gets plain auto-parallel batches.
 - Agent pipeline (in-process, durable via Postgres): `app/lib/runner.ts`
   executes agent runs (multi-turn tool loop from `app/lib/agent.ts` +
   `app/lib/agent-tools.ts`, max 12 steps). Runs live in the `runs` table;

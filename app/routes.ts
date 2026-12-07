@@ -8,6 +8,8 @@ export const routes = route({
   agentCancel: "/api/controller/agent/cancel/:id",
   agentApprove: "/api/controller/agent/approve/:id",
   consoleChat: "/api/controller/chat",
+  schedulesList: get("/api/controller/schedules"),
+  schedulesDelete: post("/api/controller/schedules/delete"),
   discordStatus: get("/api/controller/discord"),
   discordLink: post("/api/controller/discord/link"),
   discordUnlink: post("/api/controller/discord/unlink"),

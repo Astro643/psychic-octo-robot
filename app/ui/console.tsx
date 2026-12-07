@@ -61,7 +61,24 @@ interface PreviewData {
   question?: string
   summary?: string
   agent_plan?: Record<string, unknown>
+  scheduled?: ScheduleItem
 }
+
+interface ScheduleItem {
+  id: string
+  prompt: string
+  kind: string
+  run_at: string
+  weekday: number | null
+  tz: string
+  next_run_at: string
+  last_run_at?: string | null
+}
+
+const DAY_LABELS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+
+const scheduleWhen = (s: { kind: string; run_at: string; weekday: number | null }) =>
+  `${s.kind === "weekly" && s.weekday !== null ? `Every ${DAY_LABELS[s.weekday]}` : "Every day"} at ${s.run_at}`
 
 // Poll fast while a request is fresh, then back off. A long-running request does not need a call every 1.5s.
 const pollDelay = (item: OpItem, now: number) => {
@@ -399,6 +416,8 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
   let discord: DiscordStatus = { connected: false, configured: true }
   let discordLoaded = false
   let discordFailed = false
+  let schedules: ScheduleItem[] = []
+  const cancellingSchedules = new Set<string>()
   // The signed-in user's plan, captured from the session check when the Console opens. The local
   // template tier needs it for plan-aware replies; until it is known the server path answers instead.
   let userPlan: string | null = null
@@ -475,6 +494,31 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
     }
   }
 
+  const loadSchedules = async () => {
+    try {
+      const r = await api<{ schedules?: ScheduleItem[] }>("/api/controller/schedules", { signal: handle.signal })
+      if (r.ok && r.data.schedules) schedules = r.data.schedules
+    } catch {
+      // Schedules are auxiliary; a failed load just leaves the last known list.
+    } finally {
+      if (!handle.signal.aborted) refresh()
+    }
+  }
+
+  const deleteSchedule = async (id: string) => {
+    if (cancellingSchedules.has(id)) return
+    cancellingSchedules.add(id)
+    try {
+      await api("/api/controller/schedules/delete", { method: "POST", body: { id }, signal: handle.signal })
+      schedules = schedules.filter((s) => s.id !== id)
+    } catch {
+      networkError()
+    } finally {
+      cancellingSchedules.delete(id)
+      refresh()
+    }
+  }
+
   // The Console is an overlay on whatever page the person is on. It stays mounted while closed,
   // so requests keep being tracked and the latest status is there when it opens again.
   const open = () => {
@@ -499,6 +543,7 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
         refresh()
         scrollDown()
         loadDiscord()
+        loadSchedules()
         setTimeout(focusInput, 30)
       })
       .catch(() => {
@@ -523,12 +568,18 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
     let problem: string | null = null
     try {
       const r = await api<PreviewData>("/api/controller/agent/preview", {
-        body: { prompt },
+        body: { prompt, tz: Intl.DateTimeFormat().resolvedOptions().timeZone },
         timeout: SLOW_API_MS,
         signal: handle.signal,
       })
       if (!r.ok) {
         problem = reason(r, "Could not generate a preview.")
+      } else if (r.data.scheduled) {
+        const when = scheduleWhen(r.data.scheduled)
+        if (origin === "chat") pushAssistant(`Scheduled — ${when}: "${r.data.scheduled.prompt}". You can cancel it in the Cowork tab.`)
+        else say(`Scheduled — ${when}. See Scheduled below.`)
+        setDraft("")
+        void loadSchedules()
       } else if (origin === "chat" && (r.data.incomplete || !r.data.complete || !r.data.agent_plan)) {
         problem = r.data.question || "I need a bit more detail before I can queue that."
       } else {
@@ -536,7 +587,7 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
         previewPrompt = prompt
         previewOrigin = origin
       }
-      if (origin === "task") say(problem && !r.ok ? problem : "", Boolean(problem && !r.ok))
+      if (origin === "task" && !r.data.scheduled) say(problem && !r.ok ? problem : "", Boolean(problem && !r.ok))
     } catch {
       problem = "Network error. Please try again."
       if (origin === "task") networkError()
@@ -1139,6 +1190,32 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
         ) : (
           connectView()
         )}
+        {schedules.length > 0 ? (
+          <>
+            <p class="cp-label">Scheduled</p>
+            {schedules.map((s) => (
+              <div class="cp-row" key={s.id}>
+                <div>
+                  <p class="cp-prompt">{s.prompt}</p>
+                  <div class="cp-meta">
+                    <span class="op-time">{scheduleWhen(s)}</span>
+                    <span class="op-time">· next {new Date(s.next_run_at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span>
+                  </div>
+                </div>
+                <div class="cp-side">
+                  <button
+                    class="op-cancel"
+                    type="button"
+                    disabled={cancellingSchedules.has(s.id)}
+                    mix={on("click", () => deleteSchedule(s.id))}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ))}
+          </>
+        ) : null}
         {loaded && items.length > 0 ? (
           <>
             <p class="cp-label">Recent</p>

@@ -138,6 +138,21 @@ const DDL = [
       created_at timestamptz NOT NULL DEFAULT now()
     )
   `,
+  `    CREATE TABLE IF NOT EXISTS schedules (
+      id text PRIMARY KEY,
+      user_id text NOT NULL,
+      prompt text NOT NULL,
+      kind text NOT NULL,
+      run_at text NOT NULL,
+      weekday smallint,
+      tz text NOT NULL DEFAULT 'UTC',
+      next_run_at timestamptz NOT NULL,
+      last_run_at timestamptz,
+      enabled boolean NOT NULL DEFAULT true,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `,
+  `CREATE INDEX IF NOT EXISTS schedules_due ON schedules (enabled, next_run_at)`,
 ]
 
 export async function initDb() {
@@ -364,6 +379,7 @@ export async function deleteFinishedRunsFor(userId: string): Promise<number> {
 export interface PersonalExport {
   account: Record<string, unknown> | null
   discord: Record<string, unknown> | null
+  schedules: Record<string, unknown>[]
   runs: Record<string, unknown>[]
 }
 
@@ -377,11 +393,15 @@ export async function exportPersonalData(userId: string): Promise<PersonalExport
   const discord = await select(sql`
     SELECT guild_id, guild_name, linked_by, created_at FROM discord_connections WHERE user_id = ${userId}
   `)
+  const schedules = await select(sql`
+    SELECT id, prompt, kind, run_at, weekday, tz, next_run_at, last_run_at, created_at
+    FROM schedules WHERE user_id = ${userId} ORDER BY created_at DESC
+  `)
   const runRows = await select(sql`
     SELECT id, kind, status, prompt, plan, result, created_at, updated_at
     FROM runs WHERE user_id = ${userId} ORDER BY created_at DESC LIMIT 1000
   `)
-  return { account: account[0] ?? null, discord: discord[0] ?? null, runs: runRows }
+  return { account: account[0] ?? null, discord: discord[0] ?? null, schedules, runs: runRows }
 }
 
 // Removes the account and everything keyed to it, in one transaction. Sessions and linked login accounts go with
@@ -390,6 +410,7 @@ export async function deleteAccountData(userId: string, email: string): Promise<
   await db.transaction(async (tx) => {
     await tx.exec(sql`DELETE FROM runs WHERE user_id = ${userId}`)
     await tx.exec(sql`DELETE FROM discord_connections WHERE user_id = ${userId}`)
+    await tx.exec(sql`DELETE FROM schedules WHERE user_id = ${userId}`)
     await tx.exec(sql`DELETE FROM sandbox_usage WHERE user_id = ${userId}`)
     // Email-verification and password-reset tokens: keyed by the address or carrying the user id.
     await tx.exec(sql`DELETE FROM verification WHERE identifier = ${email} OR value = ${userId}`)
@@ -464,6 +485,74 @@ export async function discordLinkFor(userId: string): Promise<{ guild_id: string
     return guildId ? { guild_id: guildId, guild_name: null } : null
   }
   return getDiscordConnection(userId)
+}
+
+// ---- Scheduled runs -----------------------------------------------------------------------------------------
+
+export interface ScheduleRow {
+  id: string;
+  user_id: string;
+  prompt: string;
+  kind: string;
+  run_at: string;
+  weekday: number | null;
+  tz: string;
+  next_run_at: string | Date;
+  last_run_at: string | Date | null;
+  enabled: boolean;
+  created_at: string | Date;
+}
+
+export async function createSchedule(
+  id: string,
+  userId: string,
+  prompt: string,
+  spec: { kind: string; runAt: string; weekday?: number },
+  tz: string,
+  nextRunAt: Date,
+) {
+  await db.exec(sql`
+    INSERT INTO schedules (id, user_id, prompt, kind, run_at, weekday, tz, next_run_at)
+    VALUES (${id}, ${userId}, ${prompt}, ${spec.kind}, ${spec.runAt}, ${spec.weekday ?? null}, ${tz}, ${nextRunAt.toISOString()})
+  `)
+}
+
+export async function listSchedulesFor(userId: string): Promise<ScheduleRow[]> {
+  return select(sql`
+    SELECT id, user_id, prompt, kind, run_at, weekday, tz, next_run_at, last_run_at, enabled, created_at
+    FROM schedules WHERE user_id = ${userId} AND enabled ORDER BY next_run_at LIMIT 50
+  `) as Promise<ScheduleRow[]>
+}
+
+export async function countSchedulesFor(userId: string): Promise<number> {
+  const rows = await select<{ n: number }>(
+    sql`SELECT count(*)::int AS n FROM schedules WHERE user_id = ${userId} AND enabled`,
+  )
+  return rows[0]?.n ?? 0
+}
+
+export async function deleteSchedule(id: string, userId: string) {
+  await db.exec(sql`DELETE FROM schedules WHERE id = ${id} AND user_id = ${userId}`)
+}
+
+// Schedules whose fire time has arrived. The caller claims each row before running it.
+export async function dueSchedules(limit = 20): Promise<ScheduleRow[]> {
+  return select(sql`
+    SELECT id, user_id, prompt, kind, run_at, weekday, tz, next_run_at, last_run_at, enabled, created_at
+    FROM schedules WHERE enabled AND next_run_at <= now() ORDER BY next_run_at LIMIT ${limit}
+  `) as Promise<ScheduleRow[]>
+}
+
+// Atomic claim: only the first sweeper to move next_run_at forward gets the row back,
+// so two app instances can never fire the same schedule twice.
+export async function claimSchedule(id: string, expectedNextRunAt: string | Date, newNextRunAt: Date) {
+  const rows = await select(sql`
+    UPDATE schedules
+    SET next_run_at = ${newNextRunAt.toISOString()}, last_run_at = now()
+    WHERE id = ${id} AND enabled AND next_run_at = ${expectedNextRunAt}
+    RETURNING id
+  `)
+  return rows.length > 0
 }
 
 // ---- Shared-sandbox usage (per person, per day) ----------------------------------------------------------------

@@ -325,6 +325,36 @@ async function runAgent(runId: string) {
     return true
   }
 
+  // Hands a cluster of read-only calls to a helper when quota allows; returns true when the
+  // cluster was handled (helper ran, or it failed and the cluster ran as a plain batch).
+  // Returns false when the cluster is too small or the quota is spent — caller batches it.
+  const delegateCluster = async (cluster: AgentToolCall[]): Promise<boolean> => {
+    if (cluster.length < SUBAGENT_MIN_STEPS || !(await subagentQuota())) return false
+    state.subagentsUsed = (state.subagentsUsed ?? 0) + 1
+    const helper: AgentToolCall = {
+      // Pseudo-tool: records the helper job in state/messages; it is never passed to executeAgentTool.
+      tool: "agent_subagent" as AgentToolCall["tool"],
+      label: subagentLabel(cluster),
+      arguments: { task: subagentBrief(plan.prompt, cluster) },
+    }
+    state.current = { call: helper, phase: "running" }
+    await saveRunState(runId, state)
+    const result = await runSubagent(cluster)
+    if (result.tainted) state.tainted = true
+    state.current = undefined
+    pushToolExchange(state, helper, { ok: result.ok, output: result.output })
+    if (!result.ok && !result.cancelled && !(await isCancelled(runId))) {
+      // The subagent could not deliver — run the cluster as a plain batch so the work still
+      // happens. Delegation can never lose the calls it was given.
+      state.current = { calls: cluster, phase: "chosen" }
+      await saveRunState(runId, state)
+      await runBatch(cluster)
+    }
+    refreshMemory(helper, { ok: result.ok, output: result.output })
+    await saveRunState(runId, state)
+    return true
+  }
+
   // One helper job: its own message context and turn loop, restricted to read-only tools (which can
   // never need approval), returning a findings summary. Any failure degrades to ok:false and the
   // caller falls back to the plain batch — delegation can never lose the work.
@@ -433,31 +463,7 @@ async function runAgent(runId: string) {
         ) {
           cluster.push(state.queue.shift() as AgentToolCall)
         }
-        if (cluster.length >= SUBAGENT_MIN_STEPS && (await subagentQuota())) {
-          state.subagentsUsed = (state.subagentsUsed ?? 0) + 1
-          const helper: AgentToolCall = {
-            // Pseudo-tool: records the helper job in state/messages; it is never passed to executeAgentTool.
-            tool: "agent_subagent" as AgentToolCall["tool"],
-            label: subagentLabel(cluster),
-            arguments: { task: subagentBrief(plan.prompt, cluster) },
-          }
-          state.current = { call: helper, phase: "running" }
-          await saveRunState(runId, state)
-          const result = await runSubagent(cluster)
-          if (result.tainted) state.tainted = true
-          state.current = undefined
-          pushToolExchange(state, helper, { ok: result.ok, output: result.output })
-          if (!result.ok && !result.cancelled && !(await isCancelled(runId))) {
-            // The subagent could not deliver — run the cluster as a plain batch so the work still
-            // happens. Delegation can never lose the calls it was given.
-            state.current = { calls: cluster, phase: "chosen" }
-            await saveRunState(runId, state)
-            await runBatch(cluster)
-          }
-          refreshMemory(helper, { ok: result.ok, output: result.output })
-          await saveRunState(runId, state)
-          continue
-        }
+        if (await delegateCluster(cluster)) continue
         const batch = cluster.slice(0, MAX_PARALLEL_CALLS)
         if (cluster.length > MAX_PARALLEL_CALLS) {
           state.queue.unshift(...cluster.slice(MAX_PARALLEL_CALLS))
@@ -543,9 +549,15 @@ async function runAgent(runId: string) {
               !requiresApproval(entry.tool, entry.arguments, approvalContext()),
           )
           if (parallel) {
-            state.current = { calls, phase: "chosen" }
+            // A turn that asks for a burst of read-only lookups is the same shape as a plan-step
+            // cluster: hand it to a subagent when the run has helper quota, else batch it.
+            const cluster = calls.slice(0, SUBAGENT_MAX_CALLS)
+            const rest = calls.slice(SUBAGENT_MAX_CALLS)
+            if (rest.length) state.queue.unshift(...rest)
+            if (await delegateCluster(cluster)) continue
+            state.current = { calls: cluster, phase: "chosen" }
             await saveRunState(runId, state)
-            await runBatch(calls)
+            await runBatch(cluster)
             continue
           }
           call = calls[0]

@@ -12,18 +12,23 @@ import { modalGenerateJson, modalLlmEnabled } from "../lib/modal-llm.ts"
 import { fetchGuildEntities } from "../lib/fastlane.ts"
 import {
   consumeLinkCode,
+  countSchedulesFor,
   createRun,
   createRunWithinLimit,
+  createSchedule,
   decideRunApproval,
   deleteDiscordConnection,
+  deleteSchedule,
   discordLinkFor,
   getRun,
+  listSchedulesFor,
   OPERATOR_USER_ID,
   peekLinkCode,
   requestRunCancel,
   saveDiscordConnection,
   type RunRow,
 } from "../lib/db.ts"
+import { nextRunAt, parseSchedule } from "../lib/schedules.ts"
 import { resolveRunControl, startAgentRun } from "../lib/runner.ts"
 import { chatReply } from "../lib/replies.ts"
 import {
@@ -36,6 +41,17 @@ import type { SystemStatus } from "../lib/frames.ts"
 
 const MAX_PROMPT = 5000
 const MAX_HISTORY = 8
+const MAX_SCHEDULES = 20
+
+// IANA names the runtime knows; anything else falls back to UTC rather than failing the request.
+function validTimeZone(tz: string) {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz })
+    return tz
+  } catch {
+    return "UTC"
+  }
+}
 
 interface SessionUser {
   id: string
@@ -212,6 +228,38 @@ export async function agentPreview(context: { request: Request }) {
   }
   try {
     const prompt = String(body.prompt).trim()
+
+    // Schedule syntax ("every day at 9am: …") never reaches the model: it becomes a
+    // schedules row the sweeper fires later. Checked before planning so a cadence
+    // phrase can't be misread as part of the task itself.
+    const parsed = parseSchedule(prompt)
+    if (parsed) {
+      // Schedules fire under a user's plan; the operator bearer key has no plan row, so a
+      // schedule created through it would sit due forever. Account sessions only.
+      if (actor === "agent") {
+        return Response.json({ detail: "Scheduled tasks need a signed-in account." }, { status: 400 })
+      }
+      if ((await countSchedulesFor(userIdOf(actor))) >= MAX_SCHEDULES) {
+        return Response.json({ detail: `You can have at most ${MAX_SCHEDULES} scheduled tasks. Delete one first.` }, { status: 400 })
+      }
+      const tz = validTimeZone(String(body.tz ?? "UTC"))
+      const id = crypto.randomUUID()
+      const next = nextRunAt(parsed.spec, tz)
+      await createSchedule(id, userIdOf(actor), parsed.prompt, parsed.spec, tz, next)
+      return Response.json({
+        complete: false,
+        scheduled: {
+          id,
+          prompt: parsed.prompt,
+          kind: parsed.spec.kind,
+          run_at: parsed.spec.runAt,
+          weekday: parsed.spec.weekday ?? null,
+          tz,
+          next_run_at: next.toISOString(),
+        },
+      })
+    }
+
     const discordConnected = await hasDiscord(actor)
     const guildId = discordConnected
       ? (await discordLinkFor(userIdOf(actor)).catch(() => null))?.guild_id ?? null
@@ -572,5 +620,45 @@ export async function discordUnlink(context: { request: Request }) {
   } catch (error) {
     console.error("discord unlink failed:", error)
     return Response.json({ detail: "Could not disconnect right now." }, { status: 503 })
+  }
+}
+
+export async function schedulesList(context: { request: Request }) {
+  const actor = await actorOrDeny(context.request)
+  if (actor instanceof Response) return actor
+  if (actor === "agent") return Response.json({ schedules: [] })
+  try {
+    const schedules = await listSchedulesFor(actor.id)
+    return Response.json({
+      schedules: schedules.map((s) => ({
+        id: s.id,
+        prompt: s.prompt,
+        kind: s.kind,
+        run_at: s.run_at,
+        weekday: s.weekday,
+        tz: s.tz,
+        next_run_at: new Date(s.next_run_at).toISOString(),
+        last_run_at: s.last_run_at ? new Date(s.last_run_at).toISOString() : null,
+      })),
+    })
+  } catch (error) {
+    console.error("schedules list failed:", error)
+    return Response.json({ detail: "Could not load schedules right now." }, { status: 503 })
+  }
+}
+
+export async function schedulesDelete(context: { request: Request }) {
+  const actor = await actorOrDeny(context.request)
+  if (actor instanceof Response) return actor
+  if (actor === "agent") return Response.json({ detail: "Nothing to delete." }, { status: 400 })
+  const body = await readJson(context.request)
+  const id = String(body.id ?? "")
+  if (!id || id.length > 64) return Response.json({ detail: "a schedule id is required" }, { status: 400 })
+  try {
+    await deleteSchedule(id, actor.id)
+    return Response.json({ deleted: true })
+  } catch (error) {
+    console.error("schedule delete failed:", error)
+    return Response.json({ detail: "Could not delete that schedule right now." }, { status: 503 })
   }
 }

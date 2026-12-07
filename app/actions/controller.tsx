@@ -242,6 +242,12 @@ export default createController(routes, {
     async consoleChat(context) {
       return serverActions.consoleChat(context)
     },
+    async schedulesList(context) {
+      return serverActions.schedulesList(context)
+    },
+    async schedulesDelete(context) {
+      return serverActions.schedulesDelete(context)
+    },
     async discordStatus(context) {
       return serverActions.discordStatus(context)
     },
