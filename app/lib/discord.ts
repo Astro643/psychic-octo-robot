@@ -127,7 +127,7 @@ export async function handleDiscordInteraction(request: Request, store: LinkCode
         if (await store.insertLinkCode(code, guildId, discordUserId, CODE_TTL_MINUTES)) {
           return reply(
             `Your link code is **${formatCode(code)}**\n` +
-              `Enter it in the Controller Console under **Task** within ${CODE_TTL_MINUTES} minutes. ` +
+              `Enter it in the Controller Console under **Cowork** within ${CODE_TTL_MINUTES} minutes. ` +
               `Whoever has this code can connect this server to their account, so keep it to yourself.`,
           )
         }

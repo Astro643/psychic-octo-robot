@@ -201,7 +201,7 @@ async function runDiscordTool(call: AgentToolCall, guildId: string | null | unde
   if (!token) return { ok: false, output: "Discord tools are unavailable because DISCORD_TOKEN is not configured." };
 
   if (!guildId || !/^\d{17,20}$/.test(guildId)) {
-    return { ok: false, output: "No Discord server is connected. Open the Console, switch to Task, and link one with /link." };
+    return { ok: false, output: "No Discord server is connected. Open the Console, switch to Cowork, and link one with /link." };
   }
   const request = validateDiscordArguments(call, guildId);
   const channelId = /^\/channels\/(\d+)/.exec(request.path)?.[1];

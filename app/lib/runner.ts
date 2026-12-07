@@ -330,11 +330,12 @@ async function runAgent(runId: string) {
   // caller falls back to the plain batch — delegation can never lose the work.
   const runSubagent = async (
     calls: AgentToolCall[],
-  ): Promise<{ ok: boolean; output: string; tainted: boolean }> => {
+  ): Promise<{ ok: boolean; output: string; tainted: boolean; cancelled?: boolean }> => {
     const inner: AgentState = { messages: [{ role: "user", content: subagentBrief(plan.prompt, calls) }], steps: [], queue: [] }
     let tainted = false
     for (let turn = 0; turn < SUBAGENT_MAX_TURNS; turn++) {
-      if (await isCancelled(runId)) return { ok: false, output: "Cancelled by the user.", tainted }
+      if (await isCancelled(runId)) return { ok: false, output: "Cancelled by the user.", tainted, cancelled: true }
+      inner.messages = compactMessages(inner.messages)
       let agentTurn: AgentTurn
       try {
         agentTurn = await generateAgentTurn(inner.messages, {
@@ -348,21 +349,24 @@ async function runAgent(runId: string) {
         return { ok: true, output: agentTurn.answer.slice(0, 4000), tainted }
       }
       const wanted = agentTurn.type === "tools" ? agentTurn.calls : [agentTurn.call]
-      // Helpers may only read: anything else is refused in-band and the loop continues.
+      // Subagents may only read: anything else is refused in-band (recorded like a failed call, so the
+      // message history stays in the assistant→tool shape the model was trained on) and it continues.
       const allowed = wanted.filter((entry) => isSubagentTool(entry.tool))
-      const refused = wanted.length - allowed.length
-      if (refused > 0) {
-        inner.messages.push({
-          role: "tool",
-          content: `agent_subagent: subagents can only use read-only research tools — ${refused} call(s) were refused.`,
+      if (allowed.length) {
+        const results = await Promise.all(allowed.map((entry) => execute(entry)))
+        allowed.forEach((entry, index) => {
+          if (taintsRun(entry.tool)) tainted = true
+          pushToolExchange(inner, entry, results[index])
         })
       }
-      if (allowed.length === 0) continue
-      const results = await Promise.all(allowed.map((entry) => execute(entry)))
-      allowed.forEach((entry, index) => {
-        if (taintsRun(entry.tool)) tainted = true
-        pushToolExchange(inner, entry, results[index])
-      })
+      for (const entry of wanted) {
+        if (!isSubagentTool(entry.tool)) {
+          pushToolExchange(inner, entry, {
+            ok: false,
+            output: "Subagents can only use read-only research tools — this call was refused.",
+          })
+        }
+      }
     }
     // No final answer within the turn budget: hand back a mechanical digest of what the helper saw
     // rather than nothing — the parent still gets usable findings.
@@ -443,6 +447,13 @@ async function runAgent(runId: string) {
           if (result.tainted) state.tainted = true
           state.current = undefined
           pushToolExchange(state, helper, { ok: result.ok, output: result.output })
+          if (!result.ok && !result.cancelled && !(await isCancelled(runId))) {
+            // The subagent could not deliver — run the cluster as a plain batch so the work still
+            // happens. Delegation can never lose the calls it was given.
+            state.current = { calls: cluster, phase: "chosen" }
+            await saveRunState(runId, state)
+            await runBatch(cluster)
+          }
           refreshMemory(helper, { ok: result.ok, output: result.output })
           await saveRunState(runId, state)
           continue
@@ -558,6 +569,7 @@ async function runAgent(runId: string) {
         } else {
           state.current = undefined
           pushToolExchange(state, call, { ok: false, output: "Rejected by the user." })
+          refreshMemory(call, { ok: false, output: "Rejected by the user." })
           await saveRunState(runId, state)
         }
       } else {
