@@ -149,6 +149,7 @@ section.block.first{padding-top:0}
 .prose a{color:var(--ink);text-underline-offset:3px}
 .prose .updated{color:var(--muted);font:400 12.5px var(--mono);letter-spacing:.04em;margin-top:10px}
 .ann-tag{display:inline-block;margin-left:10px;padding:3px 9px;border:1px solid var(--ink);border-radius:999px;font:500 10.5px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;vertical-align:2px}
+.ann-tag-old{border-color:var(--rule);color:var(--muted)}
 
 .faq{max-width:760px;margin-top:48px;display:grid;gap:0;border-top:1px solid var(--border)}
 details{background:var(--surface);border-bottom:1px solid var(--border);padding:0 4px;transition:background .2s ease}
