@@ -301,39 +301,74 @@ interface SearchResult {
   snippet?: string;
 }
 
+// DuckDuckGo bot-limits datacenter IPs (which is where this runs) and throttles
+// bursts, so search tries the HTML endpoint with a browser UA first, then the
+// lite endpoint, with one retry each. Both markups are parsed below.
+const SEARCH_UAS = [
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15",
+];
+const SEARCH_ENDPOINTS = [
+  "https://html.duckduckgo.com/html/?q=",
+  "https://lite.duckduckgo.com/lite/?q=",
+];
+
+async function fetchSearchHtml(url: string): Promise<string | null> {
+  for (const ua of SEARCH_UAS) {
+    try {
+      const res = await fetch(url, {
+        headers: { "User-Agent": ua, Accept: "text/html" },
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (res.ok) return (await readResponseText(res, MAX_UPSTREAM_BODY)).text;
+    } catch {
+      // try the next UA / endpoint
+    }
+  }
+  return null;
+}
+
+function parseSearchResults(html: string): SearchResult[] {
+  const results: SearchResult[] = [];
+  // html.duckduckgo.com uses class="result__a"; lite.duckduckgo.com uses
+  // class='result-link' (single quotes). Snippets come in two markups too.
+  const anchorRe = /<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>|<a[^>]*class='result-link'[^>]*href='([^']+)'[^>]*>([\s\S]*?)<\/a>|<a[^>]*class="result-link"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g;
+  const snippetRe = /<a[^>]*class="result__snippet"[^>]*>([\s\S]*?)<\/a>|<td[^>]*class="result-snippet"[^>]*>([\s\S]*?)<\/td>|<td[^>]*class='result-snippet'[^>]*>([\s\S]*?)<\/td>/g;
+  const snippets: string[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = snippetRe.exec(html))) snippets.push(stripTags(m[1] ?? m[2] ?? m[3] ?? ""));
+
+  while ((m = anchorRe.exec(html)) && results.length < 5) {
+    let href = decodeEntities(m[1] ?? m[3] ?? m[5] ?? "");
+    const uddg = /[?&]uddg=([^&]+)/.exec(href);
+    if (uddg) href = decodeURIComponent(uddg[1]);
+    results.push({
+      title: stripTags(m[2] ?? m[4] ?? m[6] ?? ""),
+      url: href,
+      snippet: snippets[results.length] || undefined,
+    });
+  }
+  return results;
+}
+
 async function runWebSearch(call: AgentToolCall): Promise<AgentToolResult> {
   const query = requiredString(call.arguments, "query", 300);
-  const url = "https://html.duckduckgo.com/html/?q=" + encodeURIComponent(query);
-  try {
-    const res = await fetch(url, {
-      headers: { "User-Agent": "ControllerAgent/1.0" },
-      signal: AbortSignal.timeout(20_000),
-    });
-    if (!res.ok) return { ok: false, output: `Web search failed (HTTP ${res.status})` };
-    const html = (await readResponseText(res, MAX_UPSTREAM_BODY)).text;
-
-    const results: SearchResult[] = [];
-    const anchorRe = /<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g;
-    const snippetRe = /<a[^>]*class="result__snippet"[^>]*>([\s\S]*?)<\/a>|<td[^>]*class="result-snippet"[^>]*>([\s\S]*?)<\/td>/g;
-    const snippets: string[] = [];
-    let m: RegExpExecArray | null;
-    while ((m = snippetRe.exec(html))) snippets.push(stripTags(m[1] ?? m[2] ?? ""));
-
-    while ((m = anchorRe.exec(html)) && results.length < 5) {
-      let href = decodeEntities(m[1]);
-      const uddg = /[?&]uddg=([^&]+)/.exec(href);
-      if (uddg) href = decodeURIComponent(uddg[1]);
-      results.push({
-        title: stripTags(m[2]),
-        url: href,
-        snippet: snippets[results.length] || undefined,
-      });
+  let lastStatus = "no response";
+  for (const endpoint of SEARCH_ENDPOINTS) {
+    const url = endpoint + encodeURIComponent(query);
+    const html = await fetchSearchHtml(url);
+    if (html === null) {
+      lastStatus = "fetch failed";
+      continue;
     }
-    if (!results.length) return { ok: true, output: "No results found." };
+    const results = parseSearchResults(html);
+    if (!results.length) {
+      lastStatus = "no results parsed";
+      continue;
+    }
     return { ok: true, output: clip(JSON.stringify(results, null, 2)) };
-  } catch (error) {
-    return { ok: false, output: clip(`Web search failed: ${String((error as Error)?.message ?? error)}`, 2000) };
   }
+  return { ok: false, output: `Web search failed (${lastStatus})` };
 }
 
 // Per-run Steel browser session. Sessions are released when the run finishes
@@ -475,7 +510,21 @@ async function runBrowserTool(call: AgentToolCall, runId?: string, userId?: stri
       nav = await runCommandBatch(client, sessionId, [{ command: "navigate", url: url.toString() }]);
       touch();
     }
-    const navResult = nav[0];
+    let navResult = nav[0];
+    // A fresh Steel session can start with no tab at all — navigate then fails
+    // with tab_not_found. Open one at the URL and treat that as the navigation.
+    if (
+      navResult &&
+      "ok" in navResult &&
+      navResult.ok === false &&
+      navResult.error?.code === "tab_not_found"
+    ) {
+      nav = await runCommandBatch(client, sessionId, [
+        { command: "tab", action: "new", url: url.toString() },
+      ]);
+      touch();
+      navResult = nav[0];
+    }
     if (navResult && "ok" in navResult && navResult.ok === false) {
       return { ok: false, output: clip(`Navigation failed: ${JSON.stringify(navResult)}`, 2000) };
     }
