@@ -279,7 +279,16 @@ export async function generateAgentTurn(
   let system = AGENT_TURN_SYSTEM + PLAN_NOTE(opts?.plan);
 
   if (!modalLlmEnabled()) throw new Error("MODAL_LLM_URL is not configured");
-  const response = parseAgentTurn(await modalGenerateJson<unknown>(prompt, system));
-  if (!response) throw new Error("agent model returned an invalid agent turn");
+  const raw = await modalGenerateJson<unknown>(prompt, system);
+  const response = parseAgentTurn(raw);
+  if (!response) {
+    // The model answered with valid JSON in a shape we don't accept. Log the
+    // payload (and prompt size as a context-overflow hint) so failures can be
+    // diagnosed from Render logs instead of guessing at the cause.
+    console.warn(
+      `[agent] invalid turn: promptChars=${prompt.length} messages=${messages.length} response=${JSON.stringify(raw).slice(0, 2000)}`,
+    );
+    throw new Error("agent model returned an invalid agent turn");
+  }
   return response;
 }
