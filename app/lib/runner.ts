@@ -12,7 +12,8 @@ import {
 import { fetchGuildEntities, fetchMemberName } from "./fastlane.ts"
 import { nameMap } from "./plan-check.ts"
 import { PARALLEL_SAFE_TOOLS } from "./tool-rules.ts"
-import { generateAgentTurn, MAX_AGENT_TURNS, type AgentMessage, type AgentPlan, type AgentTodos, type AgentTurn } from "./agent.ts"
+import { generateAgentTurn, MAX_AGENT_TURNS, MAX_PARALLEL_CALLS, type AgentMessage, type AgentPlan, type AgentTodos, type AgentTurn } from "./agent.ts"
+import { deriveTodos, extractFacts, mergeScratchpad } from "./run-memory.ts"
 import { compactMessages } from "./compact.ts"
 import { critiqueRun, MAX_CRITIC_RETRIES } from "./verify.ts"
 import { endRunBox, warmRunBox } from "./box.ts"
@@ -258,6 +259,14 @@ async function runAgent(runId: string) {
     return executeAgentTool(call, { runId, free: !fullAccess(), guildId, userId: run.user_id, plan: tier() })
   }
 
+  // The model was trained before todos/scratchpad existed, so it never emits them — the runner
+  // derives both from ground truth after every step instead (see run-memory.ts).
+  const refreshMemory = (call: AgentToolCall, result: AgentToolResult) => {
+    state.todos = deriveTodos(state.steps, state.queue)
+    const facts = extractFacts(call.tool, result.ok, result.output)
+    if (facts.length) state.scratchpad = mergeScratchpad(state.scratchpad, facts)
+  }
+
   // Runs one approved (or approval-free) call. It is marked "running" and saved first, so a restart in the middle
   // of it is recorded as an interrupted step with an unknown outcome rather than executed a second time.
   const runCall = async (call: AgentToolCall) => {
@@ -267,6 +276,7 @@ async function runAgent(runId: string) {
     if (taintsRun(call.tool, approvalContext())) state.tainted = true
     state.current = undefined
     pushToolExchange(state, call, result)
+    refreshMemory(call, result)
     await saveRunState(runId, state)
   }
 
@@ -280,7 +290,10 @@ async function runAgent(runId: string) {
       if (taintsRun(entry.tool, approvalContext())) state.tainted = true
     })
     state.current = undefined
-    calls.forEach((entry, index) => pushToolExchange(state, entry, results[index]))
+    calls.forEach((entry, index) => {
+      pushToolExchange(state, entry, results[index])
+      refreshMemory(entry, results[index])
+    })
     await saveRunState(runId, state)
   }
 
@@ -317,6 +330,32 @@ async function runAgent(runId: string) {
       }
 
       let call = state.queue.shift() ?? null
+      // Auto-parallel: preview-plan steps are fully specified upfront and cannot see each other's
+      // results, so consecutive read-only calls that need no approval commute — run them as one
+      // batch instead of paying a round-trip per step. Anything unsafe stops the batch.
+      if (
+        call &&
+        PARALLEL_SAFE_TOOLS.has(call.tool) &&
+        !requiresApproval(call.tool, call.arguments, approvalContext())
+      ) {
+        const batch = [call]
+        while (batch.length < MAX_PARALLEL_CALLS && state.queue.length) {
+          const next = state.queue[0]
+          if (
+            !PARALLEL_SAFE_TOOLS.has(next.tool) ||
+            requiresApproval(next.tool, next.arguments, approvalContext())
+          ) {
+            break
+          }
+          batch.push(state.queue.shift() as AgentToolCall)
+        }
+        if (batch.length > 1) {
+          state.current = { calls: batch, phase: "chosen" }
+          await saveRunState(runId, state)
+          await runBatch(batch)
+          continue
+        }
+      }
       if (!call) {
         // A self-contained plan (e.g. written on-device) can carry its own closing answer. Use it only when
         // every step succeeded — the answer was written before execution, so a failed step means the model
@@ -333,10 +372,21 @@ async function runAgent(runId: string) {
           state.messages = compacted
           await saveRunState(runId, state)
         }
-        const turn = await generateAgentTurn(state.messages, {
-          plan: fullAccess() ? "full" : "free",
-          memory: { todos: state.todos ?? null, scratchpad: state.scratchpad ?? "" },
-        })
+        let turn: AgentTurn
+        try {
+          turn = await generateAgentTurn(state.messages, {
+            plan: fullAccess() ? "full" : "free",
+            memory: { todos: state.todos ?? null, scratchpad: state.scratchpad ?? "" },
+          })
+        } catch (error) {
+          // The model is the only thing that can say *why* a run ended well — but when every step
+          // succeeded, a mechanical summary beats failing the whole run over a flaky endpoint.
+          if (!state.steps.every((step) => step.ok) || state.steps.length === 0) throw error
+          const done = state.steps.map((step) => step.label || step.tool).filter(Boolean)
+          state.answer = `Finished: ${done.join("; ")}.`
+          await saveRunState(runId, state)
+          break
+        }
         applyTurnMemory(state, turn)
         if (turn.type === "final") {
           // The critic checks the draft answer against what was asked and done. A "gap" sends the
