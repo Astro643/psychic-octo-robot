@@ -1,7 +1,7 @@
 import * as assert from "remix/assert"
 import { describe, it } from "remix/test"
 
-import { fastLanePlan, webSearchPlan, type GuildEntities } from "../app/lib/fastlane.ts"
+import { fastLanePlan, webSearchMultiPlan, webSearchPlan, type GuildEntities } from "../app/lib/fastlane.ts"
 import type { IntentResult } from "../app/lib/intent.ts"
 
 const entities: GuildEntities = {
@@ -135,6 +135,56 @@ describe("webSearchPlan", () => {
     assert.equal(webSearchPlan("search the web for cats and post to #general", intent("web_search", 0.9)), null)
     assert.equal(webSearchPlan("search the web", intent("web_search", 0.9)), null)
     assert.equal(webSearchPlan("search the web for cats", intent("chat", 0.9)), null)
+  })
+})
+
+describe("webSearchMultiPlan", () => {
+  it("builds one search step per numbered topic and strips the instruction tail", () => {
+    const plan = webSearchMultiPlan(
+      "Search for: (1) current React version release notes, (2) Node.js LTS schedule, (3) Tailwind CSS v4 changes, (4) Postgres 17 new features. Summarize each in two sentences.",
+      intent("web_search", 0.52),
+    )
+    assert.ok(plan)
+    assert.equal(plan.steps.length, 4)
+    assert.deepEqual(
+      plan.steps.map((s) => s.arguments.query),
+      [
+        "current React version release notes",
+        "Node.js LTS schedule",
+        "Tailwind CSS v4 changes",
+        "Postgres 17 new features",
+      ],
+    )
+    assert.ok(plan.steps.every((s) => s.tool === "sandbox_web_search"))
+    assert.equal(plan.answer, undefined) // synthesis still needs a turn
+  })
+
+  it("handles comma lists at full confidence", () => {
+    const plan = webSearchMultiPlan(
+      "search the web for react release notes, node lts schedule, and tailwind v4 changes",
+      intent("web_search", 0.9),
+    )
+    assert.ok(plan)
+    assert.equal(plan.steps.length, 3)
+  })
+
+  it("declines mixed jobs, low confidence, and non-search labels", () => {
+    // An action clause inside the list means it's not a pure research request.
+    assert.equal(
+      webSearchMultiPlan("search for cats, dogs, and post the results to #general", intent("web_search", 0.9)),
+      null,
+    )
+    // Comma lists keep the 0.8 bar; numbered lists accept 0.45+.
+    assert.equal(webSearchMultiPlan("search for cats, dogs", intent("web_search", 0.5)), null)
+    assert.equal(webSearchMultiPlan("(1) feed the cat (2) walk the dog", intent("web_search", 0.9)), null)
+    assert.equal(
+      webSearchMultiPlan("Search for: (1) cats (2) dogs", intent("chat", 0.9)),
+      null,
+    )
+  })
+
+  it("requires at least two topics", () => {
+    assert.equal(webSearchMultiPlan("Search for: (1) only one topic here", intent("web_search", 0.9)), null)
   })
 })
 

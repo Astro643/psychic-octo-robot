@@ -1,7 +1,7 @@
 import { discordScore } from "./gate.ts";
 import { classifyIntent } from "./intent.ts";
 import { findUnknownReferences, unknownReferenceMessage } from "./plan-check.ts";
-import { FASTLANE_INTENTS, HAS_CONJUNCTION, fastLanePlan, hasDiscordCue, discordIntentSignal, webSearchPlan, type GuildEntities } from "./fastlane.ts";
+import { FASTLANE_INTENTS, HAS_CONJUNCTION, fastLanePlan, hasDiscordCue, discordIntentSignal, webSearchMultiPlan, webSearchPlan, type GuildEntities } from "./fastlane.ts";
 import { modalGenerateJson, modalLlmEnabled } from "./modal-llm.ts";
 import { knowledgeFacts } from "./knowledge.ts";
 import {
@@ -235,10 +235,12 @@ export async function generateAgentPlan(
     }
   }
   // Web search needs no Discord server, so it gets its deterministic shot
-  // even when the guild fast lane above was skipped.
-  const search = webSearchPlan(prompt, intent);
+  // even when the guild fast lane above was skipped. Multi-topic lists are
+  // tried first — they're the bigger call savings.
+  const search = webSearchMultiPlan(prompt, intent) ?? webSearchPlan(prompt, intent);
   if (search) {
-    console.info(`[agent] route=fastlane intent=${intent.label} conf=${intent.confidence.toFixed(2)} steps=1 (web_search)`);
+    const steps = search.type === "plan" ? search.steps.length : 0;
+    console.info(`[agent] route=fastlane intent=${intent.label} conf=${intent.confidence.toFixed(2)} steps=${steps} (web_search)`);
     return { ...search, route: "fastlane", intent: intent.label, intentConfidence: intent.confidence, gateScore };
   }
   const request = JSON.stringify({ prompt });

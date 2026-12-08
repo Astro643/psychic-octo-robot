@@ -562,6 +562,78 @@ export function webSearchPlan(prompt: string, intent: IntentResult): AgentPlan |
   };
 }
 
+// ---------- multi-topic web search ----------
+
+// "search for: (1) A, (2) B, (3) C …" or "search for A, B, and C" → one
+// sandbox_web_search step per topic. These prompts otherwise pay a plan call
+// AND a turn per lookup; as a deterministic plan the whole cluster queues
+// upfront, batches for free, and only the synthesis turn needs the model.
+const NUMBERED_MARKER = /\(\s*\d{1,2}\s*\)/;
+const NUMBERED_SPLIT = /\(\s*\d{1,2}\s*\)/g;
+// An item's text ends at sentence punctuation or an instruction tail
+// ("… Postgres 17. Summarize each" / "… Tailwind v4, then compare them").
+// ".js"-style dotted names survive — the punctuation must be followed by space.
+const ITEM_END =
+  /[.!?](?=\s|$)|\s+(?:and\s+then|then|also|and)\s+(?:summari[sz]e|compar\w*|give|tell|report|analy[sz]e|explain|write|draft|describe|list|show|answer)\b/i;
+// Items that are really action clauses or output instructions, not search
+// topics — one hit means the prompt is a mixed job and belongs to the model.
+const ITEM_ACTION =
+  /\b(?:post|send|publish|create|delete|remove|ban|kick|message|dm|channel|role|server|discord|invite|summari[sz]e|compar\w*|give|tell|report|analy[sz]e|explain|write|draft|describe)\b/i;
+const MAX_SEARCH_TOPICS = 6;
+
+function cleanSearchItem(raw: string): string | null {
+  const item = (raw.split(ITEM_END)[0] ?? "")
+    .replace(/^[\s,;:.\-–—]+|[\s,;:.\-–—]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (item.length < 3 || item.length > 300) return null;
+  if (SEARCH_VERB.test(item) || SEARCH_EMPTY.test(item) || ITEM_ACTION.test(item)) return null;
+  return item;
+}
+
+export function webSearchMultiPlan(prompt: string, intent: IntentResult): AgentPlan | null {
+  if (intent.label !== "web_search") return null;
+  const text = prompt.trim();
+  const numbered = NUMBERED_MARKER.test(text);
+  // The (1)(2)(3) structure is explicit enough to trust at lower confidence;
+  // bare comma lists keep the same bar as a single search.
+  if (intent.confidence < (numbered ? 0.45 : 0.8)) return null;
+
+  let items: string[];
+  if (numbered) {
+    const parts = text.split(NUMBERED_SPLIT);
+    const preamble = parts[0] ?? "";
+    // The lead-in must actually ask for searching — "(1) feed cat (2) walk dog"
+    // is a chore list, not a research request.
+    if (!/(?:search|google|look\s?up|research|find|check|compar\w*)\b/i.test(preamble)) return null;
+    items = parts.slice(1);
+  } else {
+    // Comma/"and" list: strip the search filler, then split on separators.
+    // All-or-nothing — a clause that isn't a clean topic rejects the plan.
+    let rest = text.replace(/[?.!\s]+$/, "");
+    const filler = SEARCH_FILLER.exec(rest);
+    if (filler) rest = rest.slice(filler[0].length);
+    items = rest.split(/,|\s+and\s+/i);
+  }
+
+  const queries: string[] = [];
+  // ", and X" leaves an empty fragment between separators — drop blanks before
+  // validating so list formatting doesn't kill an otherwise clean plan.
+  for (const raw of items.map((item) => item.trim()).filter(Boolean)) {
+    const item = cleanSearchItem(raw);
+    if (!item) return null;
+    if (!queries.includes(item)) queries.push(item);
+  }
+  if (queries.length < 2 || queries.length > MAX_SEARCH_TOPICS) return null;
+
+  return {
+    type: "plan",
+    prompt,
+    summary: `Search the web for ${queries.length} topics`,
+    steps: queries.map((query) => step("sandbox_web_search", `Search: ${query}`, { query })),
+  };
+}
+
 // Returns a complete AgentPlan for prompts the slot grammars can fully
 // express — single or multi-step; null means "not mine" → model cascade.
 //
